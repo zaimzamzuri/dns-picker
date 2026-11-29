@@ -67,7 +67,7 @@ Everyone gets the worldwide services. Each region adds its own:
 Control D (and Malware), AdGuard Unfiltered.
 
 **With "Also test family-safe and ad-blocking services":** Cloudflare Family, OpenDNS FamilyShield,
-CleanBrowsing Family, AdGuard, AdGuard Family, plus Yandex Family, CIRA Shield Family and UltraDNS Family in their
+CleanBrowsing Family, AdGuard, AdGuard Family, Control D Ads, Control D Family, plus Yandex Family, CIRA Shield Family and UltraDNS Family in their
 regions.
 
 Your router's own DNS ("Automatic") is always tested too, so you can see whether switching is worth it.

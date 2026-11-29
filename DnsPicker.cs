@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("DNS Picker")]
 [assembly: AssemblyDescription("Finds the fastest DNS service for this PC and switches to it")]
 [assembly: AssemblyProduct("DNS Picker")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace DnsPicker
 {
@@ -191,6 +191,8 @@ namespace DnsPicker
                 Make("AdGuard Family", Filter.Family, "ads, adult", "94.140.14.15 94.140.15.16", "2a10:50c0::bad1:ff 2a10:50c0::bad2:ff", ""),
                 Make("Control D", Filter.None, "-", "76.76.2.0 76.76.10.0", "2606:1a40:: 2606:1a40:1::", ""),
                 Make("Control D Malware", Filter.Security, "malware", "76.76.2.1 76.76.10.1", "2606:1a40::1 2606:1a40:1::1", ""),
+                Make("Control D Ads", Filter.Ads, "ads, trackers", "76.76.2.2 76.76.10.2", "2606:1a40::2 2606:1a40:1::2", ""),
+                Make("Control D Family", Filter.Family, "ads, adult", "76.76.2.4 76.76.10.4", "2606:1a40::4 2606:1a40:1::4", ""),
 
                 // ---- regional
                 Make("Quad101 (Taiwan)", Filter.None, "-", "101.101.101.101 101.102.103.104", "2001:de4::101 2001:de4::102", "asia"),
