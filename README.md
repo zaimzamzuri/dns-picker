@@ -1,7 +1,11 @@
-# DNS Picker
+<p align="center"><img src="docs/mark.svg" width="80" height="80" alt=""></p>
 
-Finds the fastest DNS service for **your** Windows PC, switches to it with one click, and switches back just as
-easily.
+<h1 align="center">DNS Picker</h1>
+
+<p align="center"><b>The fastest DNS for your PC. Measured, not guessed.</b><br>
+Times Cloudflare, Google, Quad9 and your region's DNS services from your own PC, the way Windows will use them, switches in one click and switches back in one more.</p>
+
+<p align="center"><a href="https://github.com/zaimzamzuri/dns-picker/releases/latest/download/DnsPicker.exe"><b>Download DnsPicker.exe</b></a> · <a href="https://zaimzamzuri.github.io/dns-picker/">Website</a> · about 100 KB, free and open source, Windows 10 and 11</p>
 
 <p align="center"><img src="docs/screenshot.png" width="560" alt="DNS Picker window with speed test results"></p>
 
