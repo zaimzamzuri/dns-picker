@@ -6,9 +6,9 @@
 <p align="center"><b>The fastest DNS for your PC. Measured, not guessed.</b><br>
 DNS Picker times Cloudflare, Google, Quad9 and your region's DNS services from your own PC, the way Windows will use them, switches in one click and switches back in one more.</p>
 
-<p align="center"><a href="https://github.com/zaimzamzuri/dns-picker/releases/latest/download/DnsPicker.exe"><img src=".github/readme/download.svg" width="452" height="66" alt="Download DnsPicker.exe: about 100 KB, no installer, Windows 10 and 11"></a></p>
+<p align="center"><a href="https://github.com/zaimzamzuri/dns-picker/releases/latest/download/DnsPicker.exe"><img src=".github/readme/download.svg" width="452" height="66" alt="Download DnsPicker.exe: about 140 KB, no installer, Windows 10 and 11"></a></p>
 
-<p align="center">Free and open source (MIT) · one ~100 KB <code>.exe</code>, no installer, nothing running in the background · <a href="https://zaimzamzuri.github.io/dns-picker/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
+<p align="center">Free and open source (MIT) · one ~140 KB <code>.exe</code>, no installer, nothing running in the background · <a href="https://zaimzamzuri.my/dns-picker/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
 
 <p align="center"><img src="docs/screenshot.png" width="520" alt="DNS Picker's window after a test: a stopwatch showing the winner's time, 21 ms; the verdict that the current DNS, Quad9, is as fast as the fastest (Quad9 Unfiltered), so there's no need to change; and 21 DNS services in race lanes, fastest first, each with a bar, its popular and new times and its overall time. Buttons: Switch to Quad9 Unfiltered, and Restore my original DNS."><br>
 <sub>The real window after a test on the same PC (a later run than the board above).</sub></p>
@@ -26,7 +26,7 @@ Every lookup your PC makes (every website, game server and app) starts with a DN
 - **Tests them the way Windows will use them.** If your connection has IPv6, Windows asks the IPv6 DNS first, so that's what gets timed. Many services are much faster over one than the other.
 - **One click to switch** (IPv4 and IPv6 together), **one click to restore** your original settings.
 - **Family-safe and ad-blocking services** can be included in the test with one switch. They're never picked for you.
-- **Nothing to install.** A single ~100 KB `.exe`. No installer, nothing running in the background.
+- **Nothing to install.** A single ~140 KB `.exe`. No installer, nothing running in the background.
 
 ## Set 1.1.1.1, still not using it?
 
