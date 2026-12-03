@@ -30,7 +30,7 @@
   "description": "Finds the fastest DNS service for your Windows PC: tests worldwide and regional DNS services the way Windows will use them (IPv4 or IPv6), switches with one click, and restores your original settings.",
   "url": "https://zaimzamzuri.github.io/dns-picker/",
   "downloadUrl": "https://github.com/zaimzamzuri/dns-picker/releases/latest/download/DnsPicker.exe",
-  "softwareVersion": "1.0.2",
+  "softwareVersion": "1.1.0",
   "fileSize": "100 KB",
   "applicationCategory": "UtilitiesApplication",
   "applicationSubCategory": "DNS benchmark",
@@ -160,7 +160,7 @@ code { font: 14px var(--mono); background: #0f1f38; padding: 2px 6px; border-rad
 
 <header class="hero">
   <div>
-    <div class="eyebrow">v1.0.2 · free · open source · Windows 10 and 11</div>
+    <div class="eyebrow">v1.1.0 · free · open source · Windows 10 and 11</div>
     <h1>The fastest DNS for <em>your</em> PC. Measured, not guessed.</h1>
     <p class="lede"><b>DNS Picker</b> times Cloudflare, Google, Quad9 and the services for your region from your own PC, the way Windows will really use them. One click switches to the winner; one more puts your old settings back.</p>
     <div class="ctas">
@@ -218,7 +218,7 @@ code { font: 14px var(--mono); background: #0f1f38; padding: 2px 6px; border-rad
   <div class="steps">
     <div class="step"><h3>Run it</h3><p>Download <a href="https://github.com/zaimzamzuri/dns-picker/releases/latest/download/DnsPicker.exe">DnsPicker.exe</a> and double-click it. The speed test starts by itself.</p></div>
     <div class="step"><h3>Read the board</h3><p>The fastest service that blocks nothing (or only malware) is recommended, with how it compares to what you use now.</p></div>
-    <div class="step"><h3>Use it</h3><p><b>Use selected DNS</b> sets IPv4 and IPv6 together. Windows asks for permission once.</p></div>
+    <div class="step"><h3>Use it</h3><p><b>Switch to</b> sets IPv4 and IPv6 together, for the winner or any service you click. Windows asks for permission once.</p></div>
     <div class="step"><h3>Or go back</h3><p>Your settings are saved before the first change; <b>Restore my original DNS</b> puts them back.</p></div>
   </div>
 </section>
@@ -235,13 +235,13 @@ code { font: 14px var(--mono); background: #0f1f38; padding: 2px 6px; border-rad
     <tr><td>Russia and nearby</td><td>Yandex</td></tr>
     <tr><td>North America</td><td>CIRA Canadian Shield (and Protected), UltraDNS (and Threat Protection), Hurricane Electric</td></tr>
     <tr><td>Latin America</td><td>UltraDNS (and Threat Protection)</td></tr>
-    <tr><td>Family and ad-blocking</td><td>With one checkbox: Cloudflare Family, OpenDNS FamilyShield, CleanBrowsing Family, AdGuard, AdGuard Family, Control D Ads and Family, and regional family services. Tested, never picked for you.</td></tr>
+    <tr><td>Family and ad-blocking</td><td>With one switch: Cloudflare Family, OpenDNS FamilyShield, CleanBrowsing Family, AdGuard, AdGuard Family, Control D Ads and Family, and regional family services. Tested, never picked for you.</td></tr>
   </table></div>
 </section>
 
 <section class="shot">
   <h2>The whole app, <em>one window.</em></h2>
-  <img src="screenshot.png" width="1353" height="1525" loading="lazy" alt="DNS Picker's window: the connection's current DNS, the speed test results table with Control D fastest at 25 ms, and buttons to use the selected DNS or restore the original.">
+  <img src="screenshot.png" width="1353" height="1525" loading="lazy" alt="DNS Picker's window after a test: a stopwatch showing the winner's time, the verdict, and the DNS services in race lanes, fastest first, each with a bar and its times, with buttons to switch to the selected service or restore the original DNS.">
 </section>
 
 <section id="faq">
@@ -250,7 +250,7 @@ code { font: 14px var(--mono); background: #0f1f38; padding: 2px 6px; border-rad
   <details><summary>Will a faster DNS make my internet faster?</summary><p>Every new website, game server or app connection starts a little sooner, because each begins with a lookup. Your download speed stays the same.</p></details>
   <details><summary>Is it safe to change my DNS?</summary><p>Yes. DNS Picker saves your current settings before the first change, and <b>Restore my original DNS</b> puts them back. It also flags any service that sends mistyped addresses to its own pages.</p></details>
   <details><summary>Why didn't my DNS change seem to work?</summary><p>Often because your connection has IPv6 and Windows asks the router's IPv6 DNS first, whatever you set for IPv4. DNS Picker shows what's really answering, and switches both.</p></details>
-  <details><summary>Does it block ads?</summary><p>Only if you choose such a service. Family-safe and ad-blocking services can be included in the test with a checkbox, but they're never recommended for you.</p></details>
+  <details><summary>Does it block ads?</summary><p>Only if you choose such a service. Family-safe and ad-blocking services can be included in the test with one switch, but they're never recommended for you.</p></details>
   <details><summary>Why does it ask for administrator permission?</summary><p>Changing a network adapter's DNS settings needs it in Windows. Testing doesn't: the speed test runs without it.</p></details>
 </section>
 

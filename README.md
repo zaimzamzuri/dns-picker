@@ -10,8 +10,8 @@ DNS Picker times Cloudflare, Google, Quad9 and your region's DNS services from y
 
 <p align="center">Free and open source (MIT) · one ~100 KB <code>.exe</code>, no installer, nothing running in the background · <a href="https://zaimzamzuri.github.io/dns-picker/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
 
-<p align="center"><img src="docs/screenshot.png" width="520" alt="DNS Picker's window: the connection's current DNS (automatic, from the router, for IPv4 and IPv6), the speed test results for Asia with Control D fastest at 25 ms overall, and the buttons Use selected DNS and Restore my original DNS."><br>
-<sub>The real window, from the same test run as the board above.</sub></p>
+<p align="center"><img src="docs/screenshot.png" width="520" alt="DNS Picker's window after a test: a stopwatch showing the winner's time, 21 ms; the verdict that the current DNS, Quad9, is as fast as the fastest (Quad9 Unfiltered), so there's no need to change; and 21 DNS services in race lanes, fastest first, each with a bar, its popular and new times and its overall time. Buttons: Switch to Quad9 Unfiltered, and Restore my original DNS."><br>
+<sub>The real window after a test on the same PC (a later run than the board above).</sub></p>
 
 Every lookup your PC makes (every website, game server and app) starts with a DNS question. A DNS service that's close to you and answers reliably makes everything feel a little snappier: each new connection starts sooner, though your download speed stays the same. Which one is fastest depends on where you are and on your internet provider, so DNS Picker measures it from your PC instead of guessing.
 
@@ -25,36 +25,41 @@ Every lookup your PC makes (every website, game server and app) starts with a DN
 - **Tests the services that make sense where you are.** Worldwide services (Cloudflare, Google, Quad9, OpenDNS, CleanBrowsing, Control D, AdGuard) plus the ones for your region, picked from the country set in Windows. You can choose another region, or test every region.
 - **Tests them the way Windows will use them.** If your connection has IPv6, Windows asks the IPv6 DNS first, so that's what gets timed. Many services are much faster over one than the other.
 - **One click to switch** (IPv4 and IPv6 together), **one click to restore** your original settings.
-- **Family-safe and ad-blocking services** can be included in the test with a checkbox. They're never picked for you.
+- **Family-safe and ad-blocking services** can be included in the test with one switch. They're never picked for you.
 - **Nothing to install.** A single ~100 KB `.exe`. No installer, nothing running in the background.
 
 ## Set 1.1.1.1, still not using it?
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/ipv6-dark.svg">
-  <img src=".github/readme/ipv6-light.svg" width="830" alt="An example connection. Before: the IPv4 DNS is set by hand to 1.1.1.1, but the IPv6 DNS is still fe80::1, your router, so your router is answering your lookups, over IPv6. After one click on Use selected DNS: IPv4 76.76.2.0 and IPv6 2606:1a40::, both Control D, so Control D answers.">
+  <img src=".github/readme/ipv6-light.svg" width="830" alt="An example connection. Before: the IPv4 DNS is set by hand to 1.1.1.1, but the IPv6 DNS is still fe80::1, your router, so your router is answering your lookups, over IPv6. After one click on Switch to Control D: IPv4 76.76.2.0 and IPv6 2606:1a40::, both Control D, so Control D answers.">
 </picture>
 
-**DNS Picker shows what's really answering your lookups.** A common surprise: you set a DNS service by hand for IPv4, but your router's IPv6 DNS is the one actually being used, because Windows asks IPv6 first. DNS Picker tells you when that's happening, and **Use selected DNS** sets IPv4 and IPv6 together.
+**DNS Picker shows what's really answering your lookups.** A common surprise: you set a DNS service by hand for IPv4, but your router's IPv6 DNS is the one actually being used, because Windows asks IPv6 first. DNS Picker tells you when that's happening, and one click on **Switch to** sets IPv4 and IPv6 together.
 
 ## Download and run
 
 1. Download **`DnsPicker.exe`** from the [latest release](../../releases/latest).
 2. Double-click it. Windows SmartScreen may say *"Windows protected your PC"*, because the app isn't code-signed. Click **More info**, then **Run anyway**.
 3. The speed test starts by itself and takes about 10 seconds.
-4. To switch, select a service and click **Use selected DNS**. Windows asks for administrator permission (testing doesn't need it). **Restore my original DNS** puts your previous settings back.
+4. The fastest service is selected for you; click another lane (or use the arrow keys) to pick a different one. **Switch to** *the service* changes your DNS. Windows asks for administrator permission (testing doesn't need it). **Restore my original DNS** puts your previous settings back.
 
 Needs Windows 10 or 11 (it uses the .NET Framework 4 that's built into Windows).
 
 ## Reading the results
 
-| Column | Meaning |
+Each service gets a lane. While the test runs the lanes fill in as the answers arrive; then they're ranked, fastest first.
+
+| In each lane | Meaning |
 |---|---|
-| **Popular sites** | Typical time for names lots of people look up (google.com, youtube.com, ...). A DNS service usually has these ready. |
-| **New sites** | Typical time for names it has to look up from scratch. Made-up names are used, so nothing is cached. |
-| **Answered** | How many of the 40 lookups got an answer within 1 second. |
-| **Overall** | Mostly popular sites, partly new ones, with a penalty for every unanswered lookup. Lower is better. |
-| **Via** | Whether it was timed over IPv4 or IPv6, matching what Windows would use on your connection. |
+| **popular** | Typical time for names lots of people look up (google.com, youtube.com, ...). A DNS service usually has these ready. |
+| **new** | Typical time for names it has to look up from scratch. Made-up names are used, so nothing is cached. |
+| **% answered** | Shown only when some of the 40 lookups got no answer within 1 second. |
+| **The big number** | Overall: mostly popular sites, partly new ones, with a penalty for every unanswered lookup. Lower is better, and the bar shows it too (a bar with a break ran off the scale). |
+| **IPv4 / IPv6** | Whether it was timed over IPv4 or IPv6, matching what Windows would use on your connection. |
+| **now** | The service answering your lookups right now. |
+
+Point at a service for its exact figures: both times to a tenth of a millisecond, how many lookups it answered, and all its addresses.
 
 Every service gets the same names at the same time, so they're compared fairly. Differences of a millisecond or two are noise: if several services are that close, any of them is a good choice, and the app says so.
 

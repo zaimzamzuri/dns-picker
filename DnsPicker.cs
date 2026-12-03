@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("DNS Picker")]
 [assembly: AssemblyDescription("Finds the fastest DNS service for this PC and switches to it")]
 [assembly: AssemblyProduct("DNS Picker")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace DnsPicker
 {
@@ -42,7 +42,8 @@ namespace DnsPicker
             if (args.Length >= 2 && args[0] == "--set") return Changer.Run(args);
             if (args.Length == 2 && args[0] == "--make-icon") { Icons.SaveIco(args[1]); return 0; }
 
-            Native.UseSystemDpi();
+            Native.UseMonitorDpi();
+            Theme.Load();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
@@ -779,13 +780,1222 @@ namespace DnsPicker
         }
     }
 
+    // ------------------------------------------------------------------ look
+
+    // The window wears the icon's colours: the stopwatch's deep blue face, its bright trail,
+    // and amber for what answers your lookups now (as on the website). High contrast mode
+    // gets the system's colours instead.
+    static class Theme
+    {
+        public static bool High;
+        public static Color Bg, Raised, Line, Ink, Ink2, Muted, Accent, Trail, Amber, Ok, Warn, Track, Bar,
+                            SelBg, SelInk, HoverBg, BtnTop, BtnBottom, BtnInk, BtnBorder, OffBg, OffInk, Tick, TickDim;
+
+        public static void Load()
+        {
+            High = SystemInformation.HighContrast;
+            if (High)
+            {
+                Bg = Raised = Track = HoverBg = OffBg = SystemColors.Window;
+                Line = Ink = Ink2 = Muted = Amber = Ok = Warn = Bar = Tick = TickDim = BtnBorder = SystemColors.WindowText;
+                Accent = Trail = SelBg = BtnTop = BtnBottom = SystemColors.Highlight;
+                SelInk = BtnInk = SystemColors.HighlightText;
+                OffInk = SystemColors.GrayText;
+                return;
+            }
+            Bg = Rgb(0x06101f); Raised = Rgb(0x0c1b30); Line = Rgb(0x16294a); Track = Rgb(0x10223f);
+            Ink = Rgb(0xeef3fb); Ink2 = Rgb(0xc1cde0); Muted = Rgb(0x8fa1bd);
+            Accent = Rgb(0x469bff); Trail = Rgb(0x7cc4ff); Amber = Rgb(0xfbbf24); Ok = Rgb(0x4ade80); Warn = Rgb(0xff8f7a);
+            Bar = Rgb(0x3f74c2); SelBg = Rgb(0x112a50); SelInk = Ink; HoverBg = Rgb(0x0b1a2f);
+            BtnTop = Rgb(0x2066d8); BtnBottom = Rgb(0x1658d2); BtnInk = Color.White; BtnBorder = Rgb(0x4d74b3);
+            OffBg = Rgb(0x111f36); OffInk = Rgb(0x7689a4);
+            Tick = Rgb(0x8fb6ea); TickDim = Rgb(0x2b4b7e);
+        }
+
+        static Color Rgb(int v) { return Color.FromArgb((v >> 16) & 255, (v >> 8) & 255, v & 255); }
+    }
+
+    // Fonts in pixels, so they follow the scale of whichever screen the window is on.
+    // Numbers use Bahnschrift, like a race clock.
+    class Fonts : IDisposable
+    {
+        public readonly Font Body, Semi, Small, Head, Num, NumSmall, Dial, DialUnit, Numerals;
+
+        public Fonts(float k)
+        {
+            Body = Make(14 * k, FontStyle.Regular, "Segoe UI Variable Text", "Segoe UI");
+            Semi = Make(14 * k, FontStyle.Regular, "Segoe UI Variable Text Semibold", "Segoe UI Semibold");
+            Small = Make(12.5f * k, FontStyle.Regular, "Segoe UI Variable Small", "Segoe UI");
+            Head = Make(21 * k, FontStyle.Regular, "Segoe UI Variable Display Semib", "Segoe UI Semibold");
+            Num = Make(22 * k, FontStyle.Regular, "Bahnschrift SemiBold", "Segoe UI Semibold");
+            NumSmall = Make(13 * k, FontStyle.Regular, "Bahnschrift", "Segoe UI");
+            Dial = Make(52 * k, FontStyle.Regular, "Bahnschrift SemiBold", "Segoe UI Semibold");
+            DialUnit = Make(17 * k, FontStyle.Regular, "Bahnschrift", "Segoe UI");
+            Numerals = Make(11.5f * k, FontStyle.Regular, "Bahnschrift", "Segoe UI");
+        }
+
+        static Font Make(float px, FontStyle style, params string[] families)
+        {
+            foreach (var name in families)
+            {
+                var f = new Font(name, px, style, GraphicsUnit.Pixel);
+                if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
+                f.Dispose(); // not installed: Windows handed back a stand-in
+            }
+            return new Font(SystemFonts.MessageBoxFont.FontFamily, px, style, GraphicsUnit.Pixel);
+        }
+
+        public void Dispose()
+        {
+            foreach (var f in new[] { Body, Semi, Small, Head, Num, NumSmall, Dial, DialUnit, Numerals }) f.Dispose();
+        }
+    }
+
+    static class Draw
+    {
+        public const TextFormatFlags Plain = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        public const TextFormatFlags Wrap = Plain | TextFormatFlags.WordBreak;
+
+        static readonly Dictionary<Font, int> digitWidths = new Dictionary<Font, int>(), extras = new Dictionary<Font, int>();
+
+        // Measuring text is slow next to drawing it, and the same strings come back every frame.
+        static readonly Dictionary<Font, Dictionary<string, Size>> sizes = new Dictionary<Font, Dictionary<string, Size>>();
+
+        public static Size Measure(string s, Font f)
+        {
+            Dictionary<string, Size> known;
+            if (!sizes.TryGetValue(f, out known)) { known = new Dictionary<string, Size>(); sizes[f] = known; }
+            Size size;
+            if (!known.TryGetValue(s, out size))
+            {
+                size = TextRenderer.MeasureText(s, f, new Size(int.MaxValue, int.MaxValue), Plain);
+                if (known.Count < 2000) known[s] = size;
+            }
+            return size;
+        }
+
+        // How far text really advances. MeasureText adds a constant to every width (about 0.6 em with
+        // these fonts) while drawn text starts right at x, so that constant comes off.
+        public static int Width(string s, Font f)
+        {
+            return s.Length == 0 ? 0 : Math.Max(0, Measure(s, f).Width - Extra(f));
+        }
+
+        static int Extra(Font f)
+        {
+            int extra;
+            if (!extras.TryGetValue(f, out extra))
+            {
+                extra = Math.Max(0, 2 * Measure("H", f).Width - Measure("HH", f).Width);
+                extras[f] = extra;
+            }
+            return extra;
+        }
+
+        // Measuring wraps as if every line were that constant wider than when drawn, so it gets the
+        // constant back (checked against drawn text: the same lines at every width used here).
+        public static int Height(string s, Font f, int width)
+        {
+            return s.Length == 0 ? 0 : TextRenderer.MeasureText(s, f, new Size(width + Extra(f), int.MaxValue), Wrap).Height;
+        }
+
+        public static void Text(Graphics g, string s, Font f, Color c, int x, int y)
+        {
+            TextRenderer.DrawText(g, s, f, new Point(x, y), c, Plain);
+        }
+
+        public static void Text(Graphics g, string s, Font f, Color c, Rectangle r, TextFormatFlags more)
+        {
+            TextRenderer.DrawText(g, s, f, r, c, Plain | more);
+        }
+
+        // A number with every digit in a cell of the same width, so a changing time never
+        // jitters. Returns the width; draws only when asked.
+        public static int Tabular(Graphics g, string s, Font f, Color c, int x, int y, bool draw)
+        {
+            int cell;
+            if (!digitWidths.TryGetValue(f, out cell))
+            {
+                for (char d = '0'; d <= '9'; d++) cell = Math.Max(cell, Width(d.ToString(), f));
+                digitWidths[f] = cell;
+            }
+            int w = 0;
+            foreach (char ch in s)
+            {
+                string one = ch.ToString();
+                int own = Width(one, f), room = char.IsDigit(ch) ? cell : own;
+                if (draw) Text(g, one, f, c, x + w + (room - own) / 2, y);
+                w += room;
+            }
+            return w;
+        }
+
+        public static void Forget() { digitWidths.Clear(); extras.Clear(); sizes.Clear(); }
+
+        // Where the baseline sits below the top of the text, in pixels.
+        public static float Baseline(Font f)
+        {
+            return f.Size * f.FontFamily.GetCellAscent(f.Style) / f.FontFamily.GetEmHeight(f.Style);
+        }
+
+        public static float Ease(float t) { t = Math.Max(0, Math.Min(1, t)); return 1 - (1 - t) * (1 - t) * (1 - t); }
+    }
+
+    // ------------------------------------------------------------------ the stopwatch
+
+    // While the test runs, the hand moves in real seconds and the ticks light up with the progress.
+    // The test takes about ten seconds, so the hand stops near 60 degrees: the icon. Then the face
+    // shows the fastest service's time.
+    class Dial : Control
+    {
+        Bitmap face;          // the parts that never move, drawn once per size
+        float faceK;
+        public float K = 1;
+        public Fonts F;
+        public double Seconds;            // where the hand is
+        public float Progress = -1;       // share of the ticks lit while testing; -1 when not testing
+        public string Big = "", Unit = "";
+
+        public Dial()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            if (F == null) { g.Clear(Theme.Bg); return; }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            float k = K, cx = Width / 2f, cy = Height - 124 * k, rc = 116 * k, rf = 103 * k;
+            bool hc = Theme.High;
+
+            if (face == null || face.Width != Width || face.Height != Height || faceK != k)
+            {
+                if (face != null) face.Dispose();
+                face = new Bitmap(Math.Max(1, Width), Math.Max(1, Height), PixelFormat.Format32bppPArgb);
+                faceK = k;
+                using (var fg = Graphics.FromImage(face))
+                {
+                    fg.Clear(Theme.Bg);
+                    fg.SmoothingMode = SmoothingMode.AntiAlias;
+                    fg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    PaintFace(fg, k, cx, cy, rc, rf, hc);
+                    using (var major = new Pen(Theme.Tick, 2.4f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    using (var minor = new Pen(Theme.TickDim, 1.4f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        for (int i = 0; i < 60; i++) Tick(fg, k, cx, cy, i, i % 5 == 0 ? major : minor);
+                    for (int n = 5; n <= 60; n += 5)
+                    {
+                        double a = (-90 + n * 6) * Math.PI / 180;
+                        string t = n.ToString(CultureInfo.InvariantCulture);
+                        var size = Draw.Measure(t, F.Numerals);
+                        size.Width = Draw.Width(t, F.Numerals);
+                        Draw.Text(fg, t, F.Numerals, Theme.Tick,
+                                  (int)Math.Round(cx + 75 * k * Math.Cos(a) - size.Width / 2.0),
+                                  (int)Math.Round(cy + 75 * k * Math.Sin(a) - size.Height / 2.0));
+                    }
+                }
+            }
+            g.DrawImageUnscaled(face, 0, 0);
+
+            // the trail behind the hand: faint where it started, bright near the hand
+            float hand = (float)(-90 + Seconds * 6);
+            float swept = (float)Math.Min(360, Seconds * 6);
+            if (swept > 0.5f)
+            {
+                float tr = 98 * k, step = 2f;
+                int n = (int)Math.Ceiling(swept / step);
+                for (int i = 0; i < n; i++)
+                {
+                    float behind = i * step, len = Math.Min(step, swept - behind);
+                    double t = Math.Max(0, 1 - (behind + len / 2) / 60.0);
+                    int alpha = (int)(255 * (0.05 + 0.8 * Math.Pow(t, 1.8)));
+                    using (var b = new SolidBrush(Color.FromArgb(hc ? 255 : alpha, Theme.Trail)))
+                        g.FillPie(b, cx - tr, cy - tr, tr * 2, tr * 2, hand - behind - len, len + (i == n - 1 ? 0 : .25f));
+                    if (hc) break; // one solid wedge is enough there
+                }
+            }
+
+            // the ticks light up with the progress (the unlit ones are in the face)
+            int lit60 = Progress < 0 ? 0 : (int)Math.Round(Progress * 60);
+            if (lit60 > 0)
+                using (var on = new Pen(Theme.Trail, 2.4f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (var onMinor = new Pen(Theme.Trail, 1.6f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    for (int i = 0; i < lit60; i++) Tick(g, k, cx, cy, i, i % 5 == 0 ? on : onMinor);
+
+            // the time, below the hub
+            if (Big.Length > 0)
+            {
+                int bw = Draw.Tabular(g, Big, F.Dial, Theme.Ink, 0, 0, false);
+                int uw = Unit.Length > 0 ? Draw.Width(Unit, F.DialUnit) + (int)(5 * k) : 0;
+                int bh = Draw.Measure("0", F.Dial).Height;
+                int x = (int)Math.Round(cx - (bw + uw) / 2f), y = (int)Math.Round(cy + 39 * k - bh / 2f);
+                Draw.Tabular(g, Big, F.Dial, Theme.Ink, x, y, true);
+                if (uw > 0)
+                    Draw.Text(g, Unit, F.DialUnit, Theme.Ink2, x + bw + (int)(5 * k),
+                              (int)Math.Round(y + Draw.Baseline(F.Dial) - Draw.Baseline(F.DialUnit)));
+            }
+
+            // the hand, with a glow at its tip, and the hub
+            double ha = hand * Math.PI / 180;
+            float hcos = (float)Math.Cos(ha), hsin = (float)Math.Sin(ha), hx = cx + 92 * k * hcos, hy = cy + 92 * k * hsin;
+            if (!hc)
+                using (var tip = new GraphicsPath())
+                {
+                    float r = 15 * k;
+                    tip.AddEllipse(hx - r, hy - r, r * 2, r * 2);
+                    using (var b = new PathGradientBrush(tip))
+                    {
+                        b.CenterPoint = new PointF(hx, hy);
+                        b.InterpolationColors = new ColorBlend
+                        {
+                            Colors = new[] { Color.FromArgb(0, 111, 182, 255), Color.FromArgb(150, 191, 224, 255), Color.White },
+                            Positions = new[] { 0f, .65f, 1f }
+                        };
+                        g.FillPath(b, tip);
+                    }
+                }
+            using (var pen = new Pen(hc ? Theme.Ink : Color.White, 3.4f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawLine(pen, cx - 18 * k * hcos, cy - 18 * k * hsin, hx, hy);
+            using (var b = new SolidBrush(hc ? Theme.Ink : Color.White)) g.FillEllipse(b, cx - 7 * k, cy - 7 * k, 14 * k, 14 * k);
+            using (var b = new SolidBrush(hc ? Theme.Bg : Color.FromArgb(21, 82, 201))) g.FillEllipse(b, cx - 3 * k, cy - 3 * k, 6 * k, 6 * k);
+        }
+
+        static void Tick(Graphics g, float k, float cx, float cy, int i, Pen pen)
+        {
+            double a = (-90 + i * 6) * Math.PI / 180;
+            float c = (float)Math.Cos(a), s = (float)Math.Sin(a), r1 = 97 * k, r2 = (i % 5 == 0 ? 87 : 92) * k;
+            g.DrawLine(pen, cx + r1 * c, cy + r1 * s, cx + r2 * c, cy + r2 * s);
+        }
+
+        // Only the face moves while timing.
+        public void InvalidateFace()
+        {
+            float k = K, cx = Width / 2f, cy = Height - 124 * k, r = 108 * k;
+            Invalidate(Rectangle.Round(new RectangleF(cx - r, cy - r, 2 * r, 2 * r)));
+        }
+
+        // The glow, the crown, the case and the face.
+        static void PaintFace(Graphics g, float k, float cx, float cy, float rc, float rf, bool hc)
+        {
+            if (!hc)
+                using (var glow = new GraphicsPath())
+                {
+                    float r = 146 * k;
+                    glow.AddEllipse(cx - r, cy - r, r * 2, r * 2);
+                    using (var b = new PathGradientBrush(glow))
+                    {
+                        b.CenterPoint = new PointF(cx, cy);
+                        b.CenterColor = Color.FromArgb(70, Theme.Accent);
+                        b.SurroundColors = new[] { Color.FromArgb(0, Theme.Accent) };
+                        g.FillPath(b, glow);
+                    }
+                }
+
+            // the stem, the side button and the crown
+            using (var b = new SolidBrush(hc ? Theme.Ink : Color.FromArgb(185, 211, 247)))
+            {
+                g.FillRectangle(b, cx - 7 * k, cy - rc - 12 * k, 14 * k, 16 * k);
+                var turned = g.Save();
+                g.TranslateTransform(cx, cy);
+                g.RotateTransform(45);
+                g.TranslateTransform(-cx, -cy);
+                using (var p = Icons.Rounded(new RectangleF(cx - 7 * k, cy - rc - 11 * k, 14 * k, 14 * k), 3 * k)) g.FillPath(b, p);
+                g.Restore(turned);
+            }
+            using (var p = Icons.Rounded(new RectangleF(cx - 22 * k, cy - rc - 27 * k, 44 * k, 17 * k), 7 * k))
+            using (Brush b = hc ? (Brush)new SolidBrush(Theme.Ink)
+                                : new LinearGradientBrush(new PointF(0, cy - rc - 27 * k), new PointF(0, cy - rc - 9 * k),
+                                                          Color.White, Color.FromArgb(207, 226, 255)))
+                g.FillPath(b, p);
+
+            // the case, lit from the top left, and the deep blue face
+            if (hc)
+            {
+                using (var b = new SolidBrush(Theme.Bg)) g.FillEllipse(b, cx - rc, cy - rc, rc * 2, rc * 2);
+                using (var pen = new Pen(Theme.Ink, 3 * k)) g.DrawEllipse(pen, cx - rc + 1.5f * k, cy - rc + 1.5f * k, rc * 2 - 3 * k, rc * 2 - 3 * k);
+            }
+            else
+            {
+                using (var b = new LinearGradientBrush(new PointF(cx - rc * .6f, cy - rc), new PointF(cx + rc * .6f, cy + rc), Color.White, Color.White))
+                {
+                    b.InterpolationColors = new ColorBlend
+                    {
+                        Colors = new[] { Color.White, Color.FromArgb(219, 233, 255), Color.FromArgb(156, 195, 245) },
+                        Positions = new[] { 0f, .5f, 1f }
+                    };
+                    g.FillEllipse(b, cx - rc, cy - rc, rc * 2, rc * 2);
+                }
+                using (var lit = new GraphicsPath())
+                {
+                    float lr = rf * 1.456f, lx = cx - rf * .19f, ly = cy - rf * .35f;
+                    lit.AddEllipse(lx - lr, ly - lr, lr * 2, lr * 2);
+                    using (var b = new PathGradientBrush(lit))
+                    {
+                        b.CenterPoint = new PointF(lx, ly);
+                        b.InterpolationColors = new ColorBlend
+                        {
+                            Colors = new[] { Color.FromArgb(7, 22, 52), Color.FromArgb(7, 22, 52), Color.FromArgb(23, 63, 128) },
+                            Positions = new[] { 0f, .13f, 1f }
+                        };
+                        g.FillEllipse(b, cx - rf, cy - rf, rf * 2, rf * 2);
+                    }
+                }
+            }
+
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && face != null) face.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    // ------------------------------------------------------------------ the race board
+
+    // One lane per DNS service: its time as a bar (shorter is faster) and in big digits.
+    // Click a lane or use the arrow keys to pick one.
+    class Board : Control
+    {
+        class Lane
+        {
+            public Service S;
+            public float From, To;        // shown position, sliding from one to the other when the order changes
+            public float Grow;            // the bar growing in when the result arrives, 0 to 1
+            public bool Arrived;
+        }
+
+        public float K = 1;
+        public Fonts F;
+        public Service Best;
+        public bool Pending;              // a test is running
+        public event EventHandler SelectedChanged, HoverChanged;
+
+        readonly List<Lane> lanes = new List<Lane>();
+        Service selected;
+        int hover = -1;
+        float scroll, slide = 1, shimmer, cap = -1, capFrom, capTo, capT = 1;
+        readonly Dictionary<Lane, Bitmap> snaps = new Dictionary<Lane, Bitmap>(); // lanes as pictures while they slide
+        bool dragging;
+        int dragFrom;
+        float dragScroll;
+
+        public const int LaneH = 46, CaptionH = 30;
+
+        public Board()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            TabStop = true;
+            AccessibleName = "DNS services, fastest first after a test";
+        }
+
+        int S(float v) { return (int)Math.Round(v * K); }
+        int Inner { get { return Width - S(14); } }                     // lanes stop short of the scrollbar
+        int NameX { get { return S(38); } }
+        int BarX { get { return NameX + S(232) + S(18); } }
+        int BarR { get { return Inner - S(104) - S(14); } }
+        int LaneTop(Lane l) { return Head + (int)Math.Round(Shown(l) * Row - scroll); }
+        Rectangle BarTrack(Lane l) { return new Rectangle(BarX - S(2), LaneTop(l) + S(4), BarR - BarX + S(4), S(18)); }
+        int Head { get { return S(CaptionH); } }
+        int Row { get { return S(LaneH); } }
+        int View { get { return Math.Max(0, Height - Head); } }
+        float MaxScroll { get { return Math.Max(0, lanes.Count * Row - View); } }
+
+        public int Count { get { return lanes.Count; } }
+        public Service Selected { get { return selected; } }
+        public Service Hovered { get { return hover >= 0 && hover < lanes.Count ? lanes[hover].S : null; } }
+
+        // The time a lane shows: the same mix as the overall score, so it can show while the test runs.
+        public static double Time(Service s)
+        {
+            if (!s.Tested || s.Answered == 0) return -1;
+            return 0.6 * s.Popular + 0.4 * s.Fresh + (100 - s.AnsweredPercent) * 10;
+        }
+
+        public void SetItems(List<Service> services, Service select, bool slideToNewOrder)
+        {
+            var old = new Dictionary<Service, Lane>();
+            foreach (var l in lanes) old[l.S] = l;
+            lanes.Clear();
+            for (int i = 0; i < services.Count; i++)
+            {
+                Lane l;
+                if (old.TryGetValue(services[i], out l)) l.From = slideToNewOrder ? Shown(l) : i;
+                else { l = new Lane(); l.S = services[i]; l.From = i; }
+                l.To = i;
+                if (!l.S.Tested) { l.Arrived = false; l.Grow = 0; }
+                lanes.Add(l);
+            }
+            slide = slideToNewOrder ? 0 : 1;
+            ForgetSnaps();
+            if (hover >= lanes.Count) hover = -1;
+            selected = select;
+            scroll = Math.Max(0, Math.Min(scroll, MaxScroll));
+            Reveal();
+            Invalidate();
+        }
+
+        public void ClearSelection() { selected = null; Invalidate(); }
+
+        float Shown(Lane l) { return l.From + (l.To - l.From) * Draw.Ease(slide); }
+
+        // Advances the animations; true while something is still moving.
+        public bool Tick(float ms)
+        {
+            bool moving = false, all = false, bars = false;
+            if (slide < 1)
+            {
+                slide = Math.Min(1, slide + ms / 520f);
+                moving = all = true;
+                if (slide >= 1) ForgetSnaps();
+            }
+            float want = TargetCap();
+            if (cap < 0) { cap = capTo = want; capT = 1; bars = true; }
+            else if (want != capTo) { capFrom = cap; capTo = want; capT = 0; }
+            if (capT < 1)
+            {
+                capT = Math.Min(1, capT + ms / 300f);
+                cap = capFrom + (capTo - capFrom) * Draw.Ease(capT);
+                moving = bars = true;
+            }
+            if (bars && !all) Invalidate(new Rectangle(BarX - S(4), Head, BarR - BarX + S(8), Height - Head));
+            if (Pending) { shimmer = (shimmer + ms / 1500f) % 1f; moving = true; }
+            foreach (var l in lanes)
+            {
+                bool arrived = false, growing = false;
+                if (!l.Arrived && l.S.Tested) { l.Arrived = arrived = true; l.Grow = 0; }
+                if (l.Arrived && l.Grow < 1) { l.Grow = Math.Min(1, l.Grow + ms / 500f); growing = moving = true; }
+                if (all) continue;
+                if (arrived) Invalidate(new Rectangle(0, LaneTop(l), Width, Row));
+                else if (growing) Invalidate(new Rectangle(BarX - S(4), LaneTop(l), Width - BarX + S(4), Row)); // the bar and the number
+                else if (!l.S.Tested && Pending) Invalidate(BarTrack(l)); // only the light running along the track
+            }
+            if (all) Invalidate();
+            return moving;
+        }
+
+        // The time a full bar stands for: up to five times the fastest, so a few very slow
+        // services don't squash the rest (theirs run off the end, with a break in the bar).
+        float TargetCap()
+        {
+            double best = double.MaxValue, worst = 0;
+            foreach (var l in lanes)
+            {
+                if (!l.S.Usable) continue;
+                double t = Time(l.S);
+                best = Math.Min(best, t);
+                worst = Math.Max(worst, t);
+            }
+            if (worst <= 0) return 100;
+            return Nice(Math.Max(1, Math.Min(worst, Math.Max(5 * best, 40))));
+        }
+
+        // Rounds up to 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten, so the scale
+        // settles on a few round values instead of shifting with every result.
+        static float Nice(double v)
+        {
+            double p = Math.Pow(10, Math.Floor(Math.Log10(v)));
+            foreach (double m in new[] { 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 })
+                if (m * p >= v - 1e-9) return (float)(m * p);
+            return (float)(10 * p);
+        }
+
+        // ---- painting
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Bg);
+            if (F == null) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int w = Inner, nameX = NameX, barX = BarX, barR = BarR;
+
+            int ch = Draw.Measure("Ag", F.Small).Height, cy = (Head - ch) / 2 - S(2);
+            Draw.Text(g, "DNS service", F.Small, Theme.Muted, nameX, cy);
+            Draw.Text(g, "time to answer, shorter is faster", F.Small, Theme.Muted, barX, cy);
+            string ov = "overall";
+            Draw.Text(g, ov, F.Small, Theme.Muted, w - S(10) - Draw.Width(ov, F.Small), cy);
+            using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, 0, Head - S(1), Width, Math.Max(1, S(1)));
+
+            var unclipped = g.Save();
+            g.SetClip(new Rectangle(0, Head, Width, View), CombineMode.Intersect);
+            for (int i = 0; i < lanes.Count; i++)
+            {
+                int y = Head + (int)Math.Round(Shown(lanes[i]) * Row - scroll);
+                if (y + Row < Head || y > Height || !e.ClipRectangle.IntersectsWith(new Rectangle(0, y, Width, Row))) continue;
+                var lane = lanes[i];
+                if (slide < 1 && lane.Grow >= 1 && i != hover && lane.S != selected)
+                {
+                    // sliding: each lane is drawn once and moved as a picture
+                    Bitmap snap;
+                    if (!snaps.TryGetValue(lane, out snap))
+                    {
+                        snap = new Bitmap(Math.Max(1, Width), Math.Max(1, Row), PixelFormat.Format32bppPArgb);
+                        using (var sg = Graphics.FromImage(snap))
+                        {
+                            sg.Clear(Theme.Bg);
+                            sg.SmoothingMode = SmoothingMode.AntiAlias;
+                            PaintLane(sg, lane, i, 0, w, nameX, barX, barR, new Rectangle(0, 0, Width, Row));
+                        }
+                        snaps[lane] = snap;
+                    }
+                    g.DrawImageUnscaled(snap, 0, y);
+                }
+                else PaintLane(g, lane, i, y, w, nameX, barX, barR, e.ClipRectangle);
+            }
+            g.Restore(unclipped);
+
+            if (MaxScroll > 0)
+            {
+                int th = Math.Max(S(32), View * View / (lanes.Count * Row));
+                int ty = Head + (int)Math.Round((View - th) * scroll / MaxScroll);
+                using (var b = new SolidBrush(Color.FromArgb(dragging ? 220 : 150, Theme.Muted)))
+                using (var p = Icons.Rounded(new RectangleF(Width - S(6), ty + S(2), S(4), th - S(4)), S(2)))
+                    g.FillPath(b, p);
+            }
+        }
+
+        void ForgetSnaps()
+        {
+            foreach (var b in snaps.Values) b.Dispose();
+            snaps.Clear();
+        }
+
+        protected override void OnSizeChanged(EventArgs e) { ForgetSnaps(); base.OnSizeChanged(e); }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) ForgetSnaps();
+            base.Dispose(disposing);
+        }
+
+        void PaintLane(Graphics g, Lane lane, int index, int y, int w, int nameX, int barX, int barR, Rectangle clip)
+        {
+            var s = lane.S;
+            // while only the tracks are repainting (the light running along them), skip the columns either side
+            bool left = clip.Left < barX - S(8), right = clip.Right > barR + S(8);
+            bool sel = s == selected, best = s == Best && !Pending && s.Usable;
+            var r = new Rectangle(0, y, w, Row);
+            if (sel)
+            {
+                using (var b = new SolidBrush(Theme.SelBg)) g.FillRectangle(b, r);
+                using (var b = new SolidBrush(Theme.Trail)) g.FillRectangle(b, 0, y, S(3), Row);
+            }
+            else if (index == hover)
+                using (var b = new SolidBrush(Theme.HoverBg)) g.FillRectangle(b, r);
+            using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, nameX, y + Row - Math.Max(1, S(1)), w - nameX, Math.Max(1, S(1)));
+
+            hcSelected = Theme.High && sel;
+            Color ink = sel ? Theme.SelInk : Theme.Ink;
+            int l1 = y + S(6), l2 = y + S(26);
+
+            // rank, once the test is done
+            if (left && !Pending && s.Usable)
+            {
+                string rank = (index + 1).ToString("00", CultureInfo.InvariantCulture);
+                Draw.Tabular(g, rank, F.NumSmall, On(best ? Theme.Trail : Theme.Muted), S(12),
+                             l1 + (int)Math.Round(Draw.Baseline(F.Semi) - Draw.Baseline(F.NumSmall)), true);
+            }
+
+            // name; below it: now, the address, IPv4 or IPv6, what it blocks
+            if (left) PaintName(g, s, ink, nameX, barX, l1, l2);
+
+            // the bar
+            int bw = barR - barX, bh = S(6), by = l1 + (Draw.Measure("Ag", F.Semi).Height - bh) / 2;
+            using (var b = new SolidBrush(Theme.Track))
+            using (var p = Icons.Rounded(new RectangleF(barX, by, bw, bh), bh / 2f))
+                g.FillPath(b, p);
+            double t = Time(s);
+            if (s.Usable && t > 0)
+            {
+                bool over = t > cap * 1.001;
+                float len = (float)(bw * Math.Min(1, t / Math.Max(1, cap)) * Draw.Ease(lane.Grow));
+                if (len >= bh)
+                {
+                    var rect = new RectangleF(barX, by, len, bh);
+                    Brush fill;
+                    if (Theme.High) fill = new SolidBrush(Theme.Bar);
+                    else if (s.Current) fill = new LinearGradientBrush(new PointF(barX - 1, 0), new PointF(barX + len + 1, 0), Theme.Amber, Color.FromArgb(253, 230, 138));
+                    else if (best) fill = new LinearGradientBrush(new PointF(barX - 1, 0), new PointF(barX + len + 1, 0), Theme.Accent, Theme.Trail);
+                    else fill = new SolidBrush(Theme.Bar);
+                    using (fill)
+                    using (var p = Icons.Rounded(rect, bh / 2f))
+                        g.FillPath(fill, p);
+                    if (over && lane.Grow >= 1)
+                        using (var pen = new Pen(sel ? Theme.SelBg : Theme.Bg, S(2.5f)))
+                        {
+                            float bx = barX + bw - S(22);
+                            g.DrawLine(pen, bx, by + bh + S(2), bx + S(4), by - S(2));
+                            g.DrawLine(pen, bx + S(6), by + bh + S(2), bx + S(10), by - S(2));
+                        }
+                }
+            }
+            else if (!s.Tested && Pending && !Theme.High)
+            {
+                // still timing: a soft light runs along the track
+                float span = S(70), pos = (shimmer + index * .137f) % 1f;
+                float sx = barX - span + (bw + span) * pos;
+                var outside = g.Save();
+                g.SetClip(new Rectangle(barX, by, bw, bh), CombineMode.Intersect);
+                using (var b = new LinearGradientBrush(new PointF(sx - 1, 0), new PointF(sx + span + 1, 0), Color.Transparent, Color.Transparent))
+                {
+                    b.InterpolationColors = new ColorBlend
+                    {
+                        Colors = new[] { Color.FromArgb(0, Theme.Accent), Color.FromArgb(150, Theme.Accent), Color.FromArgb(0, Theme.Accent) },
+                        Positions = new[] { 0f, .5f, 1f }
+                    };
+                    g.FillRectangle(b, sx, by, span, bh);
+                }
+                g.Restore(outside);
+            }
+
+            // below the bar: the two times, and how many lookups went unanswered
+            if (s.Tested && s.Answered > 0)
+            {
+                string times = "popular " + Math.Round(s.Popular) + " · new " + Math.Round(s.Fresh) + " ms";
+                int x2 = barX;
+                Draw.Text(g, times, F.Small, On(Theme.Muted), x2, l2);
+                x2 += Draw.Width(times, F.Small);
+                if (s.AnsweredPercent < 100)
+                    Draw.Text(g, "   " + s.AnsweredPercent + "% answered", F.Small, On(Theme.Warn), x2, l2);
+            }
+            else if (s.Tested)
+                Draw.Text(g, "no answer", F.Small, On(Theme.Warn), barX, l2);
+
+            // the time, big
+            int mid = y + Row / 2;
+            if (!right) { }
+            else if (s.Usable && t > 0)
+            {
+                string num = Math.Round(t * Draw.Ease(lane.Grow)).ToString(CultureInfo.InvariantCulture);
+                int nw = Draw.Tabular(g, num, F.Num, Theme.Ink, 0, 0, false);
+                int uw = Draw.Width("ms", F.Small);
+                int nh = Draw.Measure("0", F.Num).Height, ny = mid - nh / 2 - S(1);
+                int nx = w - S(10) - uw - S(4) - nw;
+                Draw.Tabular(g, num, F.Num, best ? On(Theme.Trail) : sel ? Theme.SelInk : Theme.Ink2, nx, ny, true);
+                Draw.Text(g, "ms", F.Small, On(Theme.Muted), w - S(10) - uw,
+                          (int)Math.Round(ny + Draw.Baseline(F.Num) - Draw.Baseline(F.Small)));
+            }
+            else if (s.Tested)
+            {
+                string failed = "failed";
+                var fs = Draw.Measure(failed, F.Semi);
+                fs.Width = Draw.Width(failed, F.Semi);
+                Draw.Text(g, failed, F.Semi, On(Theme.Muted), w - S(10) - fs.Width, mid - fs.Height / 2);
+            }
+
+            if (sel && Focused && ShowFocusCues && !Theme.High)
+                using (var pen = new Pen(Theme.Accent, Math.Max(1, S(1.5f))))
+                    g.DrawRectangle(pen, S(1), y + S(1), w - S(2), Row - S(2));
+            else if (sel && Focused && ShowFocusCues)
+                ControlPaint.DrawFocusRectangle(g, new Rectangle(S(1), y + S(1), w - S(2), Row - S(2)));
+        }
+
+        void PaintName(Graphics g, Service s, Color ink, int nameX, int barX, int l1, int l2)
+        {
+            Draw.Text(g, s.Name, F.Semi, ink, new Rectangle(nameX, l1, barX - nameX - S(18), Row), TextFormatFlags.EndEllipsis);
+            int x = nameX, right = barX - S(18);
+            if (s.Current) x = Segment(g, "now", On(Theme.Amber), x, l2, right, true);
+            x = Segment(g, s.V4.Length > 0 ? s.V4[0] : s.V6.Length > 0 ? Adapter.StripScope(s.V6[0]) : "-", On(Theme.Muted), x, l2, right, s.Current);
+            if (s.Tested) x = Segment(g, s.ProbeV6 ? "IPv6" : "IPv4", On(Theme.Muted), x, l2, right, true);
+            if (s.RedirectsTypos) Segment(g, "redirects typos", On(Theme.Warn), x, l2, right, true);
+            else if (s.Blocks != "-" && s.Blocks != "?") Segment(g, "blocks " + s.Blocks, On(Theme.Trail), x, l2, right, true);
+        }
+
+        // Draws one small piece of the second line, after a dot when it isn't the first; returns where the next starts.
+        int Segment(Graphics g, string text, Color color, int x, int y, int right, bool dotBefore)
+        {
+            if (x >= right) return x;
+            if (dotBefore && x > S(38) + 1)
+            {
+                Draw.Text(g, " · ", F.Small, On(Theme.Muted), x, y);
+                x += Draw.Width(" · ", F.Small);
+            }
+            int tw = Draw.Width(text, F.Small);
+            Draw.Text(g, text, F.Small, color, new Rectangle(x, y, Math.Max(0, right - x), S(20)), TextFormatFlags.EndEllipsis);
+            return x + tw;
+        }
+
+        // In high contrast the selected lane is the system highlight: everything on it in its text colour.
+        bool hcSelected;
+        Color On(Color c) { return hcSelected ? Theme.SelInk : c; }
+
+        // ---- picking and scrolling
+
+        int LaneAt(int y)
+        {
+            if (y < Head) return -1;
+            int i = (int)((y - Head + scroll) / Row);
+            return i >= 0 && i < lanes.Count ? i : -1;
+        }
+
+        void Pick(int index)
+        {
+            if (lanes.Count == 0) return;
+            index = Math.Max(0, Math.Min(lanes.Count - 1, index));
+            if (lanes[index].S == selected) return;
+            selected = lanes[index].S;
+            Reveal();
+            Invalidate();
+            if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty);
+        }
+
+        int SelectedIndex { get { return lanes.FindIndex(l => l.S == selected); } }
+
+        void Reveal()
+        {
+            int i = SelectedIndex;
+            if (i < 0) return;
+            if (i * Row < scroll) scroll = i * Row;
+            else if ((i + 1) * Row > scroll + View) scroll = (i + 1) * Row - View;
+            scroll = Math.Max(0, Math.Min(scroll, MaxScroll));
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            switch (keyData & Keys.KeyCode)
+            {
+                case Keys.Up: case Keys.Down: case Keys.Home: case Keys.End: case Keys.PageUp: case Keys.PageDown: return true;
+            }
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            int i = SelectedIndex, page = Math.Max(1, View / Math.Max(1, Row) - 1);
+            switch (e.KeyCode)
+            {
+                case Keys.Up: Pick(i < 0 ? 0 : i - 1); break;
+                case Keys.Down: Pick(i + 1); break;
+                case Keys.Home: Pick(0); break;
+                case Keys.End: Pick(lanes.Count - 1); break;
+                case Keys.PageUp: Pick(i - page); break;
+                case Keys.PageDown: Pick(i < 0 ? page : i + page); break;
+                default: base.OnKeyDown(e); return;
+            }
+            e.Handled = true;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Focus();
+            if (e.Button != MouseButtons.Left) return;
+            if (MaxScroll > 0 && e.X >= Width - S(14) && e.Y >= Head)
+            {
+                dragging = true;
+                dragFrom = e.Y;
+                dragScroll = scroll;
+                Invalidate();
+                return;
+            }
+            int i = LaneAt(e.Y);
+            if (i >= 0) Pick(i);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (dragging)
+            {
+                float ratio = lanes.Count * Row / (float)Math.Max(1, View);
+                scroll = Math.Max(0, Math.Min(MaxScroll, dragScroll + (e.Y - dragFrom) * ratio));
+                Invalidate();
+                return;
+            }
+            int h = e.X < Width - S(14) ? LaneAt(e.Y) : -1;
+            if (h == hover) return;
+            hover = h;
+            Invalidate();
+            if (HoverChanged != null) HoverChanged(this, EventArgs.Empty);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (dragging) { dragging = false; Invalidate(); }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (hover >= 0)
+            {
+                hover = -1;
+                Invalidate();
+                if (HoverChanged != null) HoverChanged(this, EventArgs.Empty);
+            }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            scroll = Math.Max(0, Math.Min(MaxScroll, scroll - e.Delta / 120f * Row * 2));
+            Invalidate();
+        }
+
+        protected override void OnResize(EventArgs e) { scroll = Math.Max(0, Math.Min(scroll, MaxScroll)); base.OnResize(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    }
+
+    // ------------------------------------------------------------------ small controls
+
+    class TextBlock : Control
+    {
+        public TextFormatFlags Flags = Draw.Wrap;
+
+        public TextBlock()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
+
+        public int Measure(int width) { return Draw.Height(Text, Font, width); }
+
+        public void Place(int x, int y, int width) { SetBounds(x, y, width, Measure(width)); }
+
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+        protected override void OnForeColorChanged(EventArgs e) { Invalidate(); base.OnForeColorChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Theme.Bg);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, Flags);
+        }
+    }
+
+    // The connection, in one or two quiet lines across the top.
+    class Strip : Control
+    {
+        public class Seg
+        {
+            public string Text;
+            public bool Bold, Dot;
+            public Color Color;
+            public int Space;     // gap before it, in unscaled pixels
+            public Seg(string text, bool bold, Color color, int space) { Text = text; Bold = bold; Color = color; Space = space; }
+        }
+
+        public readonly List<List<Seg>> Rows = new List<List<Seg>>();
+        public readonly List<Seg> Tail = new List<Seg>();
+        public string Warning = "";
+        public Font Bold;
+        public float K = 1;
+
+        public Strip()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
+
+        int LineH { get { return Draw.Measure("Ag", Font).Height + (int)Math.Round(5 * K); } }
+
+        int RowWidth(List<Seg> row)
+        {
+            int w = 0;
+            foreach (var s in row) w += (int)Math.Round(((s.Dot ? 15 : 0) + s.Space) * K) + Draw.Width(s.Text, s.Bold ? Bold : Font);
+            return w;
+        }
+
+        bool RightFits(int width)
+        {
+            return Rows.Count > 0 && RowWidth(Rows[0]) + RowWidth(Tail) + (int)(28 * K) <= width;
+        }
+
+        public int Measure(int width)
+        {
+            if (Font == null || Bold == null) return 0;
+            int h = Rows.Count * LineH;
+            if (Tail.Count > 0 && !RightFits(width)) h += LineH;
+            if (Warning.Length > 0) h += Draw.Height(Warning, Font, width) + (int)(4 * K);
+            return h;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Bg);
+            if (Bold == null) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int y = 0;
+            foreach (var row in Rows) { PaintRow(g, row, 0, y); y += LineH; }
+            if (Tail.Count > 0)
+            {
+                if (RightFits(Width)) PaintRow(g, Tail, Width - RowWidth(Tail), 0);
+                else { PaintRow(g, Tail, 0, y); y += LineH; }
+            }
+            if (Warning.Length > 0)
+                TextRenderer.DrawText(g, Warning, Font, new Rectangle(0, y + (int)(2 * K), Width, Height), Theme.Warn, Draw.Wrap);
+        }
+
+        void PaintRow(Graphics g, List<Seg> row, int x, int y)
+        {
+            foreach (var s in row)
+            {
+                var f = s.Bold ? Bold : Font;
+                x += (int)Math.Round(s.Space * K);
+                if (s.Dot)
+                {
+                    float d = 8 * K;
+                    using (var b = new SolidBrush(Theme.Amber)) g.FillEllipse(b, x + K, y + (Draw.Measure("Ag", f).Height - d) / 2f, d, d);
+                    x += (int)Math.Round(15 * K);
+                }
+                Draw.Text(g, s.Text, f, s.Color, new Rectangle(x, y, Math.Max(0, Width - x), LineH), TextFormatFlags.EndEllipsis);
+                x += Draw.Width(s.Text, f);
+            }
+        }
+    }
+
+    class FlatButton : Control
+    {
+        public bool Primary, Shield, Chevron;
+        public float K = 1;
+        bool hover, down;
+        static readonly Dictionary<int, Bitmap> shields = new Dictionary<int, Bitmap>();
+
+        public FlatButton()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            TabStop = true;
+            Cursor = Cursors.Hand;
+        }
+
+        public int NaturalWidth
+        {
+            get { return Draw.Width(Text, Font) + (int)Math.Round(((Shield ? 26 : 0) + (Chevron ? 24 : 0) + 40) * K); }
+        }
+
+        protected override bool IsInputKey(Keys keyData) { return (keyData & Keys.KeyCode) == Keys.Enter || base.IsInputKey(keyData); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if ((e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) && Enabled) { e.Handled = true; OnClick(EventArgs.Empty); return; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        static Color Lighter(Color c, float by)
+        {
+            return Color.FromArgb((int)(c.R + (255 - c.R) * by), (int)(c.G + (255 - c.G) * by), (int)(c.B + (255 - c.B) * by));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float k = K, inset = 3 * k;
+            var body = new RectangleF(inset, inset, Width - 2 * inset, Height - 2 * inset);
+            Color ink;
+            using (var path = Icons.Rounded(body, 9 * k))
+            {
+                if (!Enabled)
+                {
+                    using (var b = new SolidBrush(Theme.OffBg)) g.FillPath(b, path);
+                    ink = Theme.OffInk;
+                }
+                else if (Primary)
+                {
+                    float lift = Theme.High ? 0 : down ? -0.04f : hover ? 0.08f : 0;
+                    Color top = lift >= 0 ? Lighter(Theme.BtnTop, lift) : Theme.BtnBottom, bottom = lift >= 0 ? Lighter(Theme.BtnBottom, lift) : Theme.BtnBottom;
+                    using (var b = new LinearGradientBrush(new PointF(0, body.Top - 1), new PointF(0, body.Bottom + 1), top, bottom)) g.FillPath(b, path);
+                    ink = Theme.BtnInk;
+                }
+                else
+                {
+                    using (var b = new SolidBrush(down ? Theme.SelBg : hover ? Theme.Line : Theme.Raised)) g.FillPath(b, path);
+                    using (var p = new Pen(Theme.BtnBorder, Math.Max(1, k))) g.DrawPath(p, path);
+                    ink = Theme.Ink;
+                }
+            }
+            if (Focused && ShowFocusCues)
+                using (var p = new Pen(Theme.Ink, 1.6f * k))
+                using (var ring = Icons.Rounded(new RectangleF(k, k, Width - 2 * k, Height - 2 * k), 11 * k))
+                    g.DrawPath(p, ring);
+
+            var ts = Draw.Measure(Text, Font);
+            ts.Width = Draw.Width(Text, Font) + (int)Math.Round(2 * k);
+            int icon = Shield ? (int)Math.Round(18 * k) : 0, gap = Shield ? (int)Math.Round(8 * k) : 0;
+            int chevron = Chevron ? (int)Math.Round(26 * k) : 0;
+            int room = Width - (int)Math.Round(30 * k) - icon - gap - chevron;
+            int tw = Math.Min(ts.Width, Math.Max(0, room));
+            int x = Chevron ? (int)Math.Round(16 * k) : (Width - icon - gap - tw) / 2;
+            if (Shield)
+            {
+                var bmp = ShieldImage(icon);
+                var dest = new Rectangle(x, (Height - icon) / 2, icon, icon);
+                if (Enabled) g.DrawImage(bmp, dest);
+                else
+                    using (var faded = new ImageAttributes())
+                    {
+                        faded.SetColorMatrix(new ColorMatrix { Matrix33 = 0.35f });
+                        g.DrawImage(bmp, dest, 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, faded);
+                    }
+                x += icon + gap;
+            }
+            Draw.Text(g, Text, Font, ink, new Rectangle(x, (Height - ts.Height) / 2, tw, ts.Height), TextFormatFlags.EndEllipsis);
+            if (Chevron)
+                using (var p = new Pen(ink, 1.7f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
+                    float cx = Width - 20 * k, cy = Height / 2f;
+                    g.DrawLines(p, new[] { new PointF(cx - 4.5f * k, cy - 2 * k), new PointF(cx, cy + 2.5f * k), new PointF(cx + 4.5f * k, cy - 2 * k) });
+                }
+        }
+
+        // Windows' own administrator shield, at the size the button needs.
+        static Bitmap ShieldImage(int size)
+        {
+            Bitmap bmp;
+            if (!shields.TryGetValue(size, out bmp))
+            {
+                using (var icon = new Icon(SystemIcons.Shield, size, size)) bmp = icon.ToBitmap();
+                shields[size] = bmp;
+            }
+            return bmp;
+        }
+    }
+
+    class Toggle : Control
+    {
+        public float K = 1;
+        bool on, hover;
+        public event EventHandler CheckedChanged;
+
+        public Toggle()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            TabStop = true;
+            Cursor = Cursors.Hand;
+            AccessibleRole = AccessibleRole.CheckButton;
+        }
+
+        public bool Checked
+        {
+            get { return on; }
+            set
+            {
+                if (on == value) return;
+                on = value;
+                Invalidate();
+                if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+            }
+        }
+
+        public int NaturalWidth { get { return (int)Math.Round(54 * K) + Draw.Width(Text, Font); } }
+
+        protected override void OnClick(EventArgs e) { if (Enabled) Checked = !Checked; base.OnClick(e); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space && Enabled) { e.Handled = true; Checked = !Checked; return; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float k = K, tw = 40 * k, th = 22 * k, tx = 3 * k, ty = (Height - th) / 2f;
+            var track = new RectangleF(tx, ty, tw, th);
+            using (var p = Icons.Rounded(track, th / 2))
+            {
+                if (!Enabled) using (var b = new SolidBrush(Theme.OffBg)) g.FillPath(b, p);
+                else if (on) using (var b = new SolidBrush(Theme.Accent)) g.FillPath(b, p);
+                else
+                {
+                    using (var b = new SolidBrush(hover ? Theme.Line : Theme.Raised)) g.FillPath(b, p);
+                    using (var pen = new Pen(Theme.BtnBorder, Math.Max(1, k))) g.DrawPath(pen, p);
+                }
+            }
+            float kd = 16 * k, kx = on ? tx + tw - kd - 3 * k : tx + 3 * k;
+            using (var b = new SolidBrush(!Enabled ? Theme.OffInk : on ? (Theme.High ? Theme.SelInk : Theme.Bg) : Theme.Ink2))
+                g.FillEllipse(b, kx, ty + (th - kd) / 2, kd, kd);
+            if (Focused && ShowFocusCues)
+                using (var pen = new Pen(Theme.Ink, 1.6f * k))
+                using (var ring = Icons.Rounded(new RectangleF(tx - 2.5f * k, ty - 2.5f * k, tw + 5 * k, th + 5 * k), th / 2 + 2.5f * k))
+                    g.DrawPath(pen, ring);
+            var ts = Draw.Measure(Text, Font);
+            Draw.Text(g, Text, Font, Enabled ? Theme.Ink : Theme.OffInk, (int)Math.Round(tx + tw + 11 * k), (Height - ts.Height) / 2);
+        }
+    }
+
+    // The dark look for the region list.
+    class MenuLook : ToolStripProfessionalRenderer
+    {
+        readonly float k;
+        public MenuLook(float scale) { k = scale; RoundedEdges = false; }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using (var b = new SolidBrush(Theme.Raised)) e.Graphics.FillRectangle(b, e.AffectedBounds);
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (var p = new Pen(Theme.BtnBorder)) e.Graphics.DrawRectangle(p, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Theme.SelBg))
+            using (var p = Icons.Rounded(new RectangleF(3 * k, 1, e.Item.Width - 6 * k, e.Item.Height - 2), 6 * k))
+                e.Graphics.FillPath(b, p);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            var r = e.ImageRectangle;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var p = new Pen(Theme.Trail, 2 * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                e.Graphics.DrawLines(p, new[]
+                {
+                    new PointF(r.Left + r.Width * .18f, r.Top + r.Height * .52f),
+                    new PointF(r.Left + r.Width * .42f, r.Top + r.Height * .75f),
+                    new PointF(r.Left + r.Width * .84f, r.Top + r.Height * .28f),
+                });
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Selected ? Theme.SelInk : Theme.Ink;
+            base.OnRenderItemText(e);
+        }
+    }
+
     // ------------------------------------------------------------------ window
 
     class MainForm : Form
     {
-        static readonly Color HintColor = Color.FromArgb(96, 96, 96);
-        static readonly Color GoodColor = Color.FromArgb(16, 124, 16);
-        static readonly Color WarnColor = Color.FromArgb(196, 43, 28);
+        // layout, in pixels at 100% scale
+        const int Pad = 24, Wide = 1040, LeftW = 300, Gap = 34, DialH = 284;
 
         class RegionItem
         {
@@ -794,242 +2004,391 @@ namespace DnsPicker
             public override string ToString() { return Region.Name + (Detected ? " (your region)" : ""); }
         }
 
-        readonly float scale;
-        readonly int contentWidth;
-        readonly Font titleFont, sectionFont, smallFont, boldFont;
-        readonly Label connectionLabel, inUseLabel, statusLabel, resultLabel, backupLabel;
-        readonly ComboBox regionBox;
-        readonly CheckBox filteringBox;
-        readonly ProgressBar progress;
-        readonly ListView list;
-        readonly Button testButton, useButton, restoreButton, closeButton;
+        float scale = 1;
+        Fonts fonts;
+        readonly Strip strip;
+        readonly Dial dial;
+        readonly TextBlock headline, body, statusText, notes, footnote, regionCaption;
+        readonly FlatButton testButton, useButton, restoreButton, regionButton;
+        readonly Toggle filterToggle;
+        readonly Board board;
+        readonly ContextMenuStrip regionMenu;
+        readonly ToolTip tip;
+        readonly System.Windows.Forms.Timer timer;
+        readonly Stopwatch frameClock = new Stopwatch(), testClock = new Stopwatch();
+        readonly List<RegionItem> regions = new List<RegionItem>();
         readonly string detectedRegion;
+        RegionItem region;
+        int sepY;
 
         List<Adapter> adapters = new List<Adapter>();
         List<Service> services = new List<Service>();
-        bool busy, tested;
+        bool busy, tested, testing, calm;
+        int done, total = 1;
+        double countTo;
+        float countUp = 1;
 
-        int S(int px) { return (int)Math.Round(px * scale); }
+        int S(float px) { return (int)Math.Round(px * scale); }
 
         public MainForm()
         {
-            scale = Native.SystemDpi() / 96f;
-            contentWidth = S(726);
             Prefs.Load();
             detectedRegion = DnsRegion.Detect();
-
-            Font = SystemFonts.MessageBoxFont;
-            titleFont = new Font(Font.FontFamily, Font.SizeInPoints * 1.6f, FontStyle.Bold);
-            sectionFont = new Font(Font.FontFamily, Font.SizeInPoints * 1.05f, FontStyle.Bold);
-            smallFont = new Font(Font.FontFamily, Font.SizeInPoints * 0.92f);
-            boldFont = new Font(Font, FontStyle.Bold);
 
             Text = "DNS Picker";
             Icon = Icons.MakeMultiSize();
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            BackColor = SystemColors.Window;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Ink;
+            KeyPreview = true;
+            DoubleBuffered = true;
 
-            var root = new TableLayoutPanel();
-            root.ColumnCount = 1;
-            root.AutoSize = true;
-            root.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            root.Padding = new Padding(S(22), S(14), S(22), S(14));
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            strip = new Strip();
+            dial = new Dial();
+            headline = new TextBlock();
+            headline.Flags |= TextFormatFlags.HorizontalCenter;
+            body = new TextBlock();
+            body.Flags |= TextFormatFlags.HorizontalCenter;
+            body.ForeColor = Theme.Ink2;
+            statusText = new TextBlock();
+            statusText.Flags |= TextFormatFlags.HorizontalCenter;
+            notes = new TextBlock();
+            notes.ForeColor = Theme.Muted;
+            footnote = new TextBlock();
+            footnote.ForeColor = Theme.Muted;
+            footnote.Text = "Overall mixes popular sites (names a DNS service usually has ready) with new sites " +
+                            "(looked up from scratch), and counts unanswered lookups against it. " +
+                            "Point at a service for its exact figures.";
+            regionCaption = new TextBlock();
+            regionCaption.Flags = Draw.Plain | TextFormatFlags.VerticalCenter;
+            regionCaption.ForeColor = Theme.Muted;
+            regionCaption.Text = "Services for";
 
-            AddLabel(root, "DNS Picker", titleFont, SystemColors.ControlText, 0);
-            AddLabel(root, "Finds the fastest DNS service for this PC and switches to it. You can switch back anytime.",
-                     null, HintColor, S(2));
+            testButton = new FlatButton();
+            testButton.Text = "Test again";
+            testButton.Click += delegate { StartTest(); };
+            useButton = new FlatButton();
+            useButton.Primary = true;
+            useButton.Shield = true;
+            useButton.Click += delegate { UseSelected(); };
+            restoreButton = new FlatButton();
+            restoreButton.Shield = true;
+            restoreButton.Text = "Restore my original DNS";
+            restoreButton.Click += delegate { Restore(); };
+            regionButton = new FlatButton();
+            regionButton.Chevron = true;
+            regionButton.AccessibleName = "Services for";
+            regionButton.Click += delegate { ShowRegions(); };
+            filterToggle = new Toggle();
+            filterToggle.Text = "Family-safe and ad-blocking too";
+            filterToggle.AccessibleName = "Also test family-safe and ad-blocking services";
+            filterToggle.Checked = Prefs.WithFiltering;
+            filterToggle.CheckedChanged += delegate { OnChoiceChanged(); };
 
-            // ---- connection
-            AddLabel(root, "Your connection", sectionFont, SystemColors.ControlText, S(16));
-            connectionLabel = AddLabel(root, "", null, SystemColors.ControlText, S(4));
-            inUseLabel = AddLabel(root, "", boldFont, SystemColors.ControlText, S(6));
+            board = new Board();
+            board.SelectedChanged += delegate { UpdateButtons(); };
+            tip = new ToolTip();
+            tip.OwnerDraw = true;
+            tip.InitialDelay = 450;
+            tip.ReshowDelay = 120;
+            tip.AutoPopDelay = 30000;
+            tip.Popup += OnTipPopup;
+            tip.Draw += OnTipDraw;
+            board.HoverChanged += delegate { tip.SetToolTip(board, Details(board.Hovered)); };
 
-            // ---- speed test
-            AddLabel(root, "Speed test", sectionFont, SystemColors.ControlText, S(16));
-            AddLabel(root, "Every DNS service gets the same lookups at the same time, the way Windows would use it " +
-                           "(over IPv6 if your connection has it). Lower times are better.", null, HintColor, S(2));
-
-            var regionLabel = new Label();
-            regionLabel.Text = "Services for:";
-            regionLabel.AutoSize = true;
-            regionLabel.Anchor = AnchorStyles.Left;
-            regionLabel.Margin = new Padding(0, 0, S(8), 0);
-            regionBox = new ComboBox();
-            regionBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            regionBox.Width = S(230);
-            regionBox.Anchor = AnchorStyles.Left;
-            regionBox.Margin = new Padding(0);
+            regionMenu = new ContextMenuStrip();
+            regionMenu.ShowImageMargin = false;
+            regionMenu.ShowCheckMargin = true;
             string chosen = Prefs.Region.Length > 0 ? Prefs.Region : detectedRegion;
             foreach (var r in DnsRegion.All)
             {
                 var item = new RegionItem();
                 item.Region = r;
                 item.Detected = r.Key == detectedRegion && r.Key != DnsRegion.World;
-                regionBox.Items.Add(item);
-                if (r.Key == chosen) regionBox.SelectedItem = item;
+                regions.Add(item);
+                if (r.Key == chosen) region = item;
+                var menuItem = new ToolStripMenuItem(item.ToString());
+                menuItem.Tag = item;
+                menuItem.Click += delegate(object sender, EventArgs e)
+                {
+                    var picked = (RegionItem)((ToolStripMenuItem)sender).Tag;
+                    if (picked == region) return;
+                    region = picked;
+                    regionButton.Text = region.ToString();
+                    OnChoiceChanged();
+                };
+                regionMenu.Items.Add(menuItem);
             }
-            if (regionBox.SelectedIndex < 0) regionBox.SelectedIndex = 0;
-            regionBox.SelectedIndexChanged += delegate { OnChoiceChanged(); };
-            filteringBox = new CheckBox();
-            filteringBox.Text = "Also test family-safe and ad-blocking services";
-            filteringBox.AutoSize = true;
-            filteringBox.Checked = Prefs.WithFiltering;
-            filteringBox.Anchor = AnchorStyles.Left;
-            filteringBox.Margin = new Padding(S(16), 0, 0, 0);
-            filteringBox.CheckedChanged += delegate { OnChoiceChanged(); };
-            root.Controls.Add(MakeRow(S(10), regionLabel, regionBox, filteringBox));
+            if (region == null) region = regions[0];
+            regionButton.Text = region.ToString();
 
-            testButton = MakeButton("Test again", false);
-            testButton.Click += delegate { StartTest(); };
-            progress = new ProgressBar();
-            progress.Size = new Size(S(200), S(14));
-            progress.Anchor = AnchorStyles.Left;
-            progress.Margin = new Padding(S(12), 0, S(10), 0);
-            statusLabel = new Label();
-            statusLabel.AutoSize = true;
-            statusLabel.Anchor = AnchorStyles.Left;
-            statusLabel.ForeColor = HintColor;
-            root.Controls.Add(MakeRow(S(10), testButton, progress, statusLabel));
+            Control[] order = { regionButton, filterToggle, board, testButton, useButton, restoreButton };
+            for (int i = 0; i < order.Length; i++) order[i].TabIndex = i;
+            Controls.AddRange(new Control[] { strip, dial, headline, body, statusText, notes, footnote, regionCaption,
+                                              testButton, useButton, restoreButton, regionButton, filterToggle, board });
 
-            list = new ListView();
-            list.View = View.Details;
-            list.FullRowSelect = true;
-            list.HideSelection = false;
-            list.MultiSelect = false;
-            list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-            list.Size = new Size(contentWidth, S(300));
-            list.Margin = new Padding(0, S(10), 0, 0);
-            AddColumn("DNS service", 198, HorizontalAlignment.Left);
-            AddColumn("Address", 112, HorizontalAlignment.Left);
-            AddColumn("Blocks", 100, HorizontalAlignment.Left);
-            AddColumn("Via", 42, HorizontalAlignment.Left);
-            AddColumn("Popular sites", 86, HorizontalAlignment.Right);
-            AddColumn("New sites", 70, HorizontalAlignment.Right);
-            AddColumn("Answered", 62, HorizontalAlignment.Right);
-            AddColumn("Overall", 52, HorizontalAlignment.Right);
-            list.SelectedIndexChanged += delegate { UpdateButtons(); };
-            root.Controls.Add(list);
+            timer = new System.Windows.Forms.Timer();
+            timer.Interval = 40;
+            timer.Tick += delegate { OnFrame(); };
 
-            AddLabel(root, "Popular sites: names lots of people look up, which a DNS service usually has ready. " +
-                           "New sites: names it has to look up from scratch. Overall mixes the two and counts " +
-                           "unanswered lookups against it. Via: whether it was timed over IPv4 or IPv6.",
-                     smallFont, HintColor, S(6));
-
-            resultLabel = AddLabel(root, "", boldFont, SystemColors.ControlText, S(12));
-
-            // ---- buttons
-            useButton = MakeButton("Use selected DNS", true);
-            useButton.Margin = new Padding(0, 0, S(8), 0);
-            useButton.Click += delegate { UseSelected(); };
-            restoreButton = MakeButton("Restore my original DNS", true);
-            restoreButton.Margin = new Padding(0);
-            restoreButton.Click += delegate { Restore(); };
-            closeButton = MakeButton("Close", false);
-            closeButton.Margin = new Padding(0);
-            closeButton.Click += delegate { Close(); };
-            var buttons = new TableLayoutPanel();
-            buttons.ColumnCount = 4;
-            buttons.RowCount = 1;
-            buttons.AutoSize = true;
-            buttons.MinimumSize = new Size(contentWidth, 0);
-            buttons.Margin = new Padding(0, S(14), 0, 0);
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttons.Controls.Add(useButton, 0, 0);
-            buttons.Controls.Add(restoreButton, 1, 0);
-            buttons.Controls.Add(closeButton, 3, 0);
-            root.Controls.Add(buttons);
-
-            backupLabel = AddLabel(root, "", smallFont, HintColor, S(12));
-            AddLabel(root, "Changing DNS needs administrator permission, so Windows asks first.", smallFont, HintColor, S(2));
-
-            Controls.Add(root);
-            CancelButton = closeButton;
-
-            Load += delegate
-            {
-                Native.ShowShield(useButton);
-                Native.ShowShield(restoreButton);
-            };
             Shown += delegate { StartTest(); };
 
+            // open on the screen the mouse is on, at that screen's scale
+            var screen = Screen.FromPoint(Cursor.Position);
+            ApplyScale(Native.DpiAt(new Point(screen.Bounds.Left + screen.Bounds.Width / 2, screen.Bounds.Top + screen.Bounds.Height / 2)) / 96f);
             RebuildServices();
             RefreshConnection();
-            FillList();
+            FillList(false);
+            DoLayout();
+            var area = screen.WorkingArea;
+            Location = new Point(area.Left + Math.Max(0, (area.Width - Width) / 2), area.Top + Math.Max(0, (area.Height - Height) / 2));
         }
 
-        // ---------------------------------------------------------- layout helpers
+        // ---------------------------------------------------------- scale and layout
 
-        Label AddLabel(Control parent, string text, Font font, Color color, int top)
+        void ApplyScale(float k)
         {
-            var l = new Label();
-            l.Text = text;
-            l.AutoSize = true;
-            l.MaximumSize = new Size(contentWidth, 0);
-            l.ForeColor = color;
-            l.Margin = new Padding(0, top, 0, 0);
-            if (font != null) l.Font = font;
-            parent.Controls.Add(l);
-            return l;
+            scale = k;
+            var old = fonts;
+            fonts = new Fonts(k);
+            Draw.Forget();
+            strip.Font = fonts.Body;
+            strip.Bold = fonts.Semi;
+            strip.K = k;
+            dial.F = fonts;
+            dial.K = k;
+            board.F = fonts;
+            board.K = k;
+            headline.Font = fonts.Head;
+            body.Font = fonts.Body;
+            statusText.Font = fonts.Semi;
+            notes.Font = fonts.Small;
+            footnote.Font = fonts.Small;
+            regionCaption.Font = fonts.Small;
+            foreach (var b in new[] { testButton, useButton, restoreButton, regionButton }) { b.Font = fonts.Semi; b.K = k; }
+            regionButton.Font = fonts.Body;
+            filterToggle.Font = fonts.Body;
+            filterToggle.K = k;
+            regionMenu.Font = fonts.Body;
+            regionMenu.ImageScalingSize = new Size(S(16), S(16));
+            if (!Theme.High) regionMenu.Renderer = new MenuLook(k);
+            foreach (ToolStripItem item in regionMenu.Items) item.Padding = new Padding(S(4), S(5), S(14), S(5));
+            if (old != null) old.Dispose();
+            if (IsHandleCreated) DoLayout();
         }
 
-        void AddColumn(string text, int width, HorizontalAlignment align)
+        void DoLayout()
         {
-            var c = list.Columns.Add(text, S(width));
-            c.TextAlign = align;
+            if (fonts == null) return;
+            int W = S(Wide), pad = S(Pad), lw = S(LeftW), rx = pad + lw + S(Gap), rw = W - rx - pad;
+
+            strip.SetBounds(pad, S(15), W - 2 * pad, strip.Measure(W - 2 * pad));
+            sepY = strip.Bottom + S(13);
+            int top = sepY + S(16);
+
+            // left: the stopwatch, the verdict, and the buttons that change things
+            dial.SetBounds(pad, top, lw, S(DialH));
+            int tbw = Math.Max(S(136), testButton.NaturalWidth);
+            testButton.SetBounds(pad + (lw - tbw) / 2, dial.Bottom + S(2), tbw, S(38));
+            headline.Place(pad, testButton.Bottom + S(16), lw);
+            body.Place(pad, headline.Bottom + S(6), lw);
+            int lineHead = Draw.Measure("Ag", fonts.Head).Height, lineBody = Draw.Measure("Ag", fonts.Body).Height;
+            int leftTop = Math.Max(body.Bottom, headline.Top + 2 * lineHead + S(6) + 5 * lineBody);
+            int statusH = statusText.Text.Length > 0 ? statusText.Measure(lw) : 0;
+            int notesH = notes.Measure(lw);
+            int leftBottom = S(20) + (statusH > 0 ? statusH + S(10) : 0) + S(48) + S(8) + S(40) + S(16) + notesH;
+
+            // right: the race board
+            int boardTop = top + S(54);
+            int footH = footnote.Measure(rw);
+            int boardFull = S(Board.CaptionH) + board.Count * S(Board.LaneH) + S(2);
+            int bottomPad = S(22);
+            int client = Math.Max(leftTop + leftBottom, boardTop + boardFull + S(10) + footH) + bottomPad;
+
+            var area = Screen.FromPoint(IsHandleCreated ? Location + new Size(Width / 2, Height / 2) : Cursor.Position).WorkingArea;
+            int frame = IsHandleCreated ? Height - ClientSize.Height : SystemInformation.CaptionHeight + 2 * SystemInformation.FixedFrameBorderSize.Height;
+            int most = area.Height - frame - S(12);
+            int boardH = boardFull;
+            if (client > most)
+            {
+                boardH = Math.Max(S(Board.CaptionH) + 6 * S(Board.LaneH), boardFull - (client - most));
+                client = Math.Max(leftTop + leftBottom, boardTop + boardH + S(10) + footH) + bottomPad;
+            }
+
+            int y = top + S(2), rowH = S(38);
+            regionCaption.SetBounds(rx, y, Draw.Width(regionCaption.Text, regionCaption.Font) + S(4), rowH);
+            int rbw = Math.Max(S(150), regionButton.NaturalWidth);
+            regionButton.SetBounds(regionCaption.Right + S(6), y, rbw, rowH);
+            int ftw = filterToggle.NaturalWidth;
+            filterToggle.SetBounds(rx + rw - ftw, y, ftw, rowH);
+            board.SetBounds(rx, boardTop, rw, boardH);
+            footnote.Place(rx, board.Bottom + S(10), rw);
+
+            int ly = leftTop + S(20);
+            statusText.SetBounds(pad, ly, lw, statusH);
+            if (statusH > 0) ly += statusH + S(10);
+            useButton.SetBounds(pad, ly, lw, S(48));
+            restoreButton.SetBounds(pad, useButton.Bottom + S(8), lw, S(40));
+            notes.SetBounds(pad, restoreButton.Bottom + S(16), lw, notesH);
+            statusText.Visible = statusH > 0;
+
+            SetClient(W, client);
+            if (IsHandleCreated)
+            {
+                // keep it on the screen when it grows
+                var b = Bounds;
+                int nx = Math.Max(area.Left, Math.Min(b.Left, area.Right - b.Width));
+                int ny = Math.Max(area.Top, Math.Min(b.Top, area.Bottom - b.Height));
+                if (nx != b.Left || ny != b.Top) Location = new Point(nx, ny);
+            }
+            Invalidate();
         }
 
-        Button MakeButton(string text, bool shield)
+        void SetClient(int w, int h)
         {
-            var b = new Button();
-            b.Text = text;
-            b.UseVisualStyleBackColor = true;
-            int textWidth = TextRenderer.MeasureText(text, Font).Width;
-            b.Size = new Size(Math.Max(S(92), textWidth + (shield ? S(54) : S(30))), S(32));
-            return b;
+            if (!IsHandleCreated) { ClientSize = new Size(w, h); return; }
+            var c = ClientSize;
+            if (c.Width != w || c.Height != h) Size = new Size(Width + w - c.Width, Height + h - c.Height);
         }
 
-        TableLayoutPanel MakeRow(int top, params Control[] items)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            var row = new TableLayoutPanel();
-            row.ColumnCount = items.Length;
-            row.RowCount = 1;
-            row.AutoSize = true;
-            row.Margin = new Padding(0, top, 0, 0);
-            for (int i = 0; i < items.Length; i++) row.Controls.Add(items[i], i, 0);
-            return row;
+            base.OnHandleCreated(e);
+            if (!Theme.High) Native.DarkTitleBar(Handle, Theme.Bg, Theme.Ink, Theme.Line);
+            float k = Native.DpiOf(Handle) / 96f;
+            if (Math.Abs(k - scale) > 0.01f) ApplyScale(k);
+            else DoLayout();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_DPICHANGED = 0x02E0;
+            if (m.Msg == WM_DPICHANGED)
+            {
+                var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
+                Location = new Point(r.Left, r.Top);
+                ApplyScale(((int)(long)m.WParam & 0xFFFF) / 96f);
+                // the title bar changes size with the scale only once the window has moved, so size it again then
+                BeginInvoke(new Action(DoLayout));
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (var b = new SolidBrush(Theme.Line)) e.Graphics.FillRectangle(b, 0, sepY, ClientSize.Width, Math.Max(1, S(1)));
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape) { Close(); return; }
+            base.OnKeyDown(e);
+        }
+
+        // ---------------------------------------------------------- animation
+
+        void Animate()
+        {
+            if (timer.Enabled) return;
+            frameClock.Restart();
+            timer.Start();
+        }
+
+        void OnFrame()
+        {
+            float ms = (float)Math.Min(100, frameClock.Elapsed.TotalMilliseconds);
+            frameClock.Restart();
+            bool moving = false;
+            if (testing)
+            {
+                double seconds = testClock.Elapsed.TotalSeconds;
+                dial.Seconds = seconds;
+                dial.Progress = Math.Min(1, done / (float)Math.Max(1, total));
+                dial.Big = seconds.ToString("0.0");
+                dial.Unit = "s";
+                dial.InvalidateFace();
+                moving = true;
+            }
+            else if (countUp < 1)
+            {
+                countUp = Math.Min(1, countUp + ms / 700f);
+                dial.Big = Math.Round(countTo * Draw.Ease(countUp)).ToString(CultureInfo.InvariantCulture);
+                dial.Invalidate();
+                moving = true;
+            }
+            if (board.Tick(ms)) moving = true;
+            if (!moving) timer.Stop();
+        }
+
+        // ---------------------------------------------------------- region list and details
+
+        void ShowRegions()
+        {
+            foreach (ToolStripMenuItem item in regionMenu.Items) item.Checked = item.Tag == region;
+            regionMenu.Show(regionButton, new Point(0, regionButton.Height));
+        }
+
+        static string Details(Service s)
+        {
+            if (s == null) return "";
+            var sb = new StringBuilder(s.Name);
+            if (!s.Tested) sb.Append("\nNot timed yet.");
+            else if (s.Answered == 0) sb.Append("\nDidn't answer any lookups.");
+            else
+            {
+                sb.Append("\nPopular sites: " + s.Popular.ToString("0.0") + " ms    New sites: " + s.Fresh.ToString("0.0") + " ms");
+                sb.Append("\nAnswered " + s.Answered + " of " + s.Asked + " lookups (" + s.AnsweredPercent + "%)");
+                sb.Append("\nTimed over " + (s.ProbeV6 ? "IPv6" : "IPv4"));
+            }
+            if (s.V4.Length > 0) sb.Append("\nIPv4: " + string.Join(", ", s.V4));
+            if (s.V6.Length > 0) sb.Append("\nIPv6: " + string.Join(", ", s.V6.Select(Adapter.StripScope)));
+            sb.Append("\nBlocks: " + (s.RedirectsTypos ? "nothing, but it sends typos to its own pages"
+                                       : s.Blocks == "-" ? "nothing" : s.Blocks == "?" ? "unknown" : s.Blocks));
+            return sb.ToString();
+        }
+
+        void OnTipPopup(object sender, PopupEventArgs e)
+        {
+            string text = tip.GetToolTip(e.AssociatedControl);
+            var size = TextRenderer.MeasureText(text, fonts.Small, new Size(int.MaxValue, int.MaxValue), Draw.Plain);
+            e.ToolTipSize = new Size(size.Width + S(24), size.Height + S(18));
+        }
+
+        void OnTipDraw(object sender, DrawToolTipEventArgs e)
+        {
+            using (var b = new SolidBrush(Theme.Raised)) e.Graphics.FillRectangle(b, e.Bounds);
+            using (var p = new Pen(Theme.BtnBorder)) e.Graphics.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            TextRenderer.DrawText(e.Graphics, e.ToolTipText, fonts.Small, new Point(S(12), S(9)), Theme.Ink, Draw.Plain);
         }
 
         // ---------------------------------------------------------- state
 
-        string ChosenRegion { get { return ((RegionItem)regionBox.SelectedItem).Region.Key; } }
+        string ChosenRegion { get { return region.Region.Key; } }
 
         void OnChoiceChanged()
         {
             string key = ChosenRegion;
             Prefs.Region = key == detectedRegion ? "" : key; // follow Windows unless you picked something else
-            Prefs.WithFiltering = filteringBox.Checked;
+            Prefs.WithFiltering = filterToggle.Checked;
             Prefs.Save();
             RebuildServices();
             MarkCurrent();
-            resultLabel.Text = "";
+            SetVerdict("", "", Theme.Ink);
             tested = false;
-            list.SelectedItems.Clear();
-            FillList();
+            board.ClearSelection();
+            FillList(false);
             StartTest();
         }
 
         void RebuildServices()
         {
-            services = Service.ForRegion(ChosenRegion, filteringBox.Checked);
+            services = Service.ForRegion(ChosenRegion, filterToggle.Checked);
         }
 
         void RefreshConnection()
@@ -1037,53 +2396,58 @@ namespace DnsPicker
             adapters = Adapter.Connected();
             MarkCurrent();
 
+            strip.Rows.Clear();
+            strip.Tail.Clear();
+            strip.Warning = "";
             if (adapters.Count == 0)
             {
-                connectionLabel.Text = "No internet connection found.";
-                connectionLabel.ForeColor = WarnColor;
-                inUseLabel.Text = "";
+                strip.Rows.Add(new List<Strip.Seg> { new Strip.Seg("No internet connection found.", true, Theme.Warn, 0) });
             }
             else
             {
-                var sb = new StringBuilder();
                 foreach (var a in adapters)
                 {
-                    if (sb.Length > 0) sb.AppendLine();
-                    sb.AppendLine(a.Name);
-                    sb.Append("     IPv4 DNS: " + Describe(a.V4Setting, a.RouterDns));
+                    var row = new List<Strip.Seg>();
+                    row.Add(new Strip.Seg(a.Name, true, Theme.Ink, 0));
+                    row.Add(new Strip.Seg("IPv4", false, Theme.Muted, 16));
+                    row.Add(new Strip.Seg(Describe(a.V4Setting, a.RouterDns), false, Theme.Ink2, 6));
                     if (a.HasIPv6 || a.AsksIPv6First)
                     {
-                        sb.AppendLine();
-                        sb.Append("     IPv6 DNS: " + Describe(a.V6Setting, a.InUse6));
+                        row.Add(new Strip.Seg("IPv6", false, Theme.Muted, 16));
+                        row.Add(new Strip.Seg(Describe(a.V6Setting, a.InUse6), false, Theme.Ink2, 6));
                     }
+                    strip.Rows.Add(row);
                 }
-                connectionLabel.Text = sb.ToString();
-                connectionLabel.ForeColor = SystemColors.ControlText;
 
                 var current = services.FirstOrDefault(s => s.Current);
                 var first = adapters[0];
-                string text = "Answering your lookups now: " + (current != null ? current.Name : "unknown");
+                var now = new Strip.Seg("Answering your lookups now:", false, Theme.Muted, 0);
+                now.Dot = true;
+                strip.Tail.Add(now);
+                strip.Tail.Add(new Strip.Seg(current != null ? current.Name : "unknown", true, Theme.Ink, 6));
                 bool ipv4Ignored = first.AsksIPv6First && first.V4Setting != "dhcp" && first.V6Setting == "dhcp" &&
                                    current != null && !Service.Overlaps(current.V4, Adapter.SplitList(first.V4Setting));
                 if (ipv4Ignored)
-                    text += "\nWindows asks your IPv6 DNS first, so the IPv4 DNS you set by hand is hardly used. " +
-                            "Picking a service here sets both.";
-                inUseLabel.Text = text;
-                inUseLabel.ForeColor = ipv4Ignored ? WarnColor : SystemColors.ControlText;
+                    strip.Warning = "Windows asks your IPv6 DNS first, so the IPv4 DNS you set by hand is hardly used. " +
+                                    "Picking a service here sets both.";
             }
+            strip.Invalidate();
 
             var saved = Backup.Load();
+            string kept;
             if (saved.Count == 0)
             {
-                backupLabel.Text = "Before the first change, DNS Picker saves your current settings, so you can restore them anytime.";
+                kept = "Before the first change, DNS Picker saves your current settings, so you can restore them anytime.";
             }
             else
             {
                 var parts = saved.Select(e => e.Name + ": IPv4 " + Short(e.V4) + ", IPv6 " + Short(e.V6));
-                backupLabel.Text = "Your original settings are saved (" + string.Join("; ", parts) + "). " +
-                                   "\"Restore my original DNS\" puts them back.";
+                kept = "Your original settings are saved (" + string.Join("; ", parts) + "). " +
+                       "\"Restore my original DNS\" puts them back.";
             }
+            notes.Text = kept + "\nChanging DNS needs administrator permission, so Windows asks first.";
             UpdateButtons();
+            if (IsHandleCreated) DoLayout();
         }
 
         string Describe(string setting, string[] automaticServers)
@@ -1150,10 +2514,7 @@ namespace DnsPicker
             match.Current = true;
         }
 
-        Service SelectedService()
-        {
-            return list.SelectedItems.Count == 0 ? null : list.SelectedItems[0].Tag as Service;
-        }
+        Service SelectedService() { return board.Selected; }
 
         // The fastest one to recommend: blocks nothing, or only malware / phishing.
         Service BestService()
@@ -1165,86 +2526,70 @@ namespace DnsPicker
         {
             var s = SelectedService();
             testButton.Enabled = !busy && adapters.Count > 0;
-            regionBox.Enabled = !busy;
-            filteringBox.Enabled = !busy;
+            regionButton.Enabled = !busy;
+            filterToggle.Enabled = !busy;
             useButton.Enabled = !busy && adapters.Count > 0 && s != null && !s.Current && (s.V4.Length > 0 || s.Automatic);
+            useButton.Text = s == null ? "Switch DNS" : s.Current ? "You're using " + s.Name : "Switch to " + s.Name;
+            // when the verdict is "no need to change", switching to the service it named isn't the main thing to do
+            bool primary = !(calm && s != null && s == BestService());
+            if (useButton.Primary != primary) { useButton.Primary = primary; useButton.Invalidate(); }
             restoreButton.Enabled = !busy && Backup.Exists;
         }
 
-        void FillList()
+        void FillList(bool slide)
         {
             var keep = SelectedService();
             var best = BestService();
-            list.BeginUpdate();
-            list.Items.Clear();
-            foreach (var s in services)
-            {
-                var item = new ListViewItem(s.Name + (s.Current ? "  (now)" : ""));
-                string address = s.V4.Length > 0 ? s.V4[0] : s.V6.Length > 0 ? Adapter.StripScope(s.V6[0]) : "-";
-                item.SubItems.Add(address);
-                item.SubItems.Add(s.RedirectsTypos ? "redirects typos" : s.Blocks);
-                item.SubItems.Add(s.Tested ? (s.ProbeV6 ? "IPv6" : "IPv4") : "");
-                item.SubItems.Add(Ms(s, s.Popular));
-                item.SubItems.Add(Ms(s, s.Fresh));
-                item.SubItems.Add(s.Tested ? s.AnsweredPercent + "%" : Pending());
-                item.SubItems.Add(!s.Tested ? Pending() : s.Usable ? Math.Round(s.Score) + " ms" : "failed");
-                item.Tag = s;
-                if (s == best) item.Font = boldFont;
-                if (s.Tested && !s.Usable) item.ForeColor = HintColor;
-                list.Items.Add(item);
-            }
             var select = keep != null && services.Contains(keep) ? keep : best;
-            foreach (ListViewItem item in list.Items)
-                if (item.Tag == select) { item.Selected = true; item.Focused = true; }
-            list.EndUpdate();
-            FitListHeight();
+            int before = board.Count;
+            board.Best = best;
+            board.Pending = testing;
+            board.SetItems(services, select, slide);
+            if (board.Count != before && IsHandleCreated) DoLayout();
             UpdateButtons();
-        }
-
-        // Makes the list just tall enough for its rows, but never taller than the screen allows.
-        void FitListHeight()
-        {
-            if (list.Items.Count == 0) return;
-            Rectangle first = list.GetItemRect(0);
-            int chrome = list.Height - list.ClientSize.Height;
-            int rows = list.Items.Count;
-            int rest = Math.Max(0, Height - list.Height);
-            int room = Screen.FromControl(this).WorkingArea.Height - rest - S(16);
-            int maxRows = Math.Max(6, (room - first.Top - chrome - S(4)) / Math.Max(1, first.Height));
-            bool scrolls = rows > maxRows;
-            if (scrolls) rows = maxRows;
-            int height = first.Top + first.Height * rows + chrome + S(4);
-            if (Math.Abs(list.Height - height) > 1) list.Height = height;
-            int nameWidth = S(198) - (scrolls ? SystemInformation.VerticalScrollBarWidth : 0);
-            if (list.Columns[0].Width != nameWidth) list.Columns[0].Width = nameWidth;
-        }
-
-        string Pending() { return busy && !tested ? "..." : ""; }
-
-        string Ms(Service s, double value)
-        {
-            if (!s.Tested) return Pending();
-            if (s.Answered == 0) return "-";
-            return Math.Round(value) + " ms";
+            Animate();
         }
 
         void SetStatus(string text, Color color)
         {
-            statusLabel.Text = text;
-            statusLabel.ForeColor = color;
+            statusText.Text = text;
+            statusText.ForeColor = color;
+            if (IsHandleCreated) DoLayout();
+        }
+
+        void SetVerdict(string head, string more, Color color)
+        {
+            headline.Text = head;
+            headline.ForeColor = color;
+            body.Text = more;
+            calm = color == Theme.Ok;
+            UpdateButtons();
+            if (IsHandleCreated) DoLayout();
         }
 
         // ---------------------------------------------------------- speed test
 
         void StartTest()
         {
-            if (busy || adapters.Count == 0) return;
+            if (busy || adapters.Count == 0)
+            {
+                if (adapters.Count == 0) SetVerdict("No internet connection", "Connect to the internet, then open DNS Picker again.", Theme.Warn);
+                return;
+            }
             busy = true;
+            testing = true;
             tested = false;
             foreach (var s in services) s.ClearResults();
-            resultLabel.Text = "";
-            progress.Value = 0;
-            SetStatus("Testing " + services.Count + " DNS services...", HintColor);
+            SetStatus("", Theme.Muted);
+            SetVerdict("Timing " + services.Count + " DNS services",
+                       "Every DNS service gets the same lookups at the same time, the way Windows would use it " +
+                       "(over IPv6 if your connection has it).", Theme.Ink);
+            done = 0;
+            total = 1;
+            countUp = 1;
+            dial.Seconds = 0;
+            dial.Progress = 0;
+            testClock.Restart();
 
             // Time each service the way Windows would use it here: over IPv6 when this PC has it.
             var a = adapters[0];
@@ -1254,15 +2599,15 @@ namespace DnsPicker
                 s.ProbeV6 = v6;
                 s.Probe = v6 ? s.V6[0] : s.V4.FirstOrDefault();
             }
-            FillList();
+            FillList(false);
 
             var snapshot = services.ToList();
             var t = new Thread(() =>
             {
-                Bench.Run(snapshot, (done, total) =>
+                Bench.Run(snapshot, (d, n) =>
                 {
-                    if (done % 5 == 0 || done == total)
-                        BeginInvoke(new Action(() => progress.Value = Math.Min(100, done * 100 / total)));
+                    if (d % 5 == 0 || d == n)
+                        BeginInvoke(new Action(() => { done = d; total = n; }));
                 });
                 BeginInvoke(new Action(TestDone));
             });
@@ -1273,13 +2618,21 @@ namespace DnsPicker
         void TestDone()
         {
             busy = false;
+            testing = false;
             tested = true;
-            progress.Value = 100;
+            testClock.Stop();
+            dial.Seconds = testClock.Elapsed.TotalSeconds;
+            dial.Progress = -1;
             services = services.OrderBy(s => s.Score).ToList();
-            list.SelectedItems.Clear();
-            FillList();
-            SetStatus("Done.", HintColor);
+            board.ClearSelection();
+            FillList(true);
             ShowRecommendation();
+
+            var best = BestService();
+            if (best == null) { dial.Big = "--"; dial.Unit = ""; countUp = 1; }
+            else { countTo = Math.Round(best.Score); countUp = 0; dial.Unit = "ms"; }
+            dial.Invalidate();
+            Animate();
         }
 
         void ShowRecommendation()
@@ -1288,21 +2641,18 @@ namespace DnsPicker
             var current = services.FirstOrDefault(s => s.Current);
             if (best == null)
             {
-                resultLabel.Text = "No DNS service answered. Check that you're connected to the internet, then test again.";
-                resultLabel.ForeColor = WarnColor;
+                SetVerdict("No DNS service answered.", "Check that you're connected to the internet, then test again.", Theme.Warn);
                 return;
             }
-            string blocks = best.Blocks != "-" && best.Blocks != "?" ? " It also blocks " + best.Blocks.Replace(", ", " and ") + "." : "";
-            resultLabel.ForeColor = SystemColors.ControlText;
+            string blocks = best.Blocks != "-" && best.Blocks != "?" ? "It also blocks " + best.Blocks.Replace(", ", " and ") + "." : "";
             if (best.Current)
             {
-                resultLabel.Text = "Your current DNS, " + best.Name + ", is already the fastest. Nothing to change.";
-                resultLabel.ForeColor = GoodColor;
+                SetVerdict("Your current DNS, " + best.Name + ", is already the fastest.", "Nothing to change.", Theme.Ok);
                 return;
             }
             if (current == null || !current.Tested || current.Answered == 0)
             {
-                resultLabel.Text = "Fastest for you: " + best.Name + "." + blocks;
+                SetVerdict("Fastest for you: " + best.Name + ".", blocks, Theme.Ink);
                 return;
             }
 
@@ -1311,26 +2661,25 @@ namespace DnsPicker
             int missed = 100 - current.AnsweredPercent;
             if (gain < 5 && missed < 5)
             {
-                resultLabel.Text = "Your current DNS, " + current.Name + ", is as fast as the fastest (" + best.Name +
-                                   "). No need to change.";
-                resultLabel.ForeColor = GoodColor;
+                SetVerdict("Your current DNS, " + current.Name + ", is as fast as the fastest (" + best.Name + ").",
+                           "No need to change.", Theme.Ok);
                 return;
             }
-            string text = "Fastest for you: " + best.Name + ".";
-            if (gain >= 15) text += " Lookups are about " + Math.Round(gain) + "% faster than with your current DNS, " + current.Name + ".";
-            else if (gain >= 5) text += " It's a little faster than your current DNS, " + current.Name + ".";
-            else text += " It's about as fast as your current DNS, " + current.Name + ".";
-            if (missed >= 5) text += " But your current DNS didn't answer " + missed + "% of the lookups.";
-            else if (gain < 15) text += " Switching is optional.";
-            text += blocks;
+            var more = new List<string>();
+            if (gain >= 15) more.Add("Lookups are about " + Math.Round(gain) + "% faster than with your current DNS, " + current.Name + ".");
+            else if (gain >= 5) more.Add("It's a little faster than your current DNS, " + current.Name + ".");
+            else more.Add("It's about as fast as your current DNS, " + current.Name + ".");
+            if (missed >= 5) more.Add("But your current DNS didn't answer " + missed + "% of the lookups.");
+            else if (gain < 15) more.Add("Switching is optional.");
+            if (blocks.Length > 0) more.Add(blocks);
 
             // Differences of a millisecond or two are noise: say so, so a changing winner isn't confusing.
             double margin = Math.Max(2, best.Score * 0.05);
             int close = services.Count(s => s != best && s.Recommendable && s.Score - best.Score <= margin);
             if (close > 0)
-                text += " " + (close == 1 ? "One other service is" : close + " other services are") + " within " +
-                        Math.Round(margin) + " ms of it, so " + (close == 1 ? "it's" : "they're") + " just as good.";
-            resultLabel.Text = text;
+                more.Add((close == 1 ? "One other service is" : close + " other services are") + " within " +
+                         Math.Round(margin) + " ms of it, so " + (close == 1 ? "it's" : "they're") + " just as good.");
+            SetVerdict("Fastest for you: " + best.Name + ".", string.Join(" ", more), Theme.Ink);
         }
 
         static double Time(Service s) { return Math.Max(0.1, 0.6 * s.Popular + 0.4 * s.Fresh); }
@@ -1362,7 +2711,7 @@ namespace DnsPicker
             }
             RunChanger(specs, "Switching to " + s.Name + "...", delegate
             {
-                SetStatus("Done. You're now using " + s.Name + ".", GoodColor);
+                SetStatus("Done. You're now using " + s.Name + ".", Theme.Ok);
             });
         }
 
@@ -1387,7 +2736,7 @@ namespace DnsPicker
             RunChanger(specs, "Restoring your original DNS...", delegate
             {
                 if (missing.Count == 0) Backup.Delete();
-                SetStatus("Done. Your original DNS settings are back.", GoodColor);
+                SetStatus("Done. Your original DNS settings are back.", Theme.Ok);
             });
         }
 
@@ -1398,15 +2747,15 @@ namespace DnsPicker
             try { p = Changer.StartElevated(specs, logPath); }
             catch (Win32Exception ex)
             {
-                if (ex.NativeErrorCode == 1223) SetStatus("Cancelled. Nothing was changed.", HintColor);
-                else SetStatus("Couldn't start: " + ex.Message, WarnColor);
+                if (ex.NativeErrorCode == 1223) SetStatus("Cancelled. Nothing was changed.", Theme.Muted);
+                else SetStatus("Couldn't start: " + ex.Message, Theme.Warn);
                 return;
             }
             if (p == null) return;
 
             busy = true;
             UpdateButtons();
-            SetStatus(doing, HintColor);
+            SetStatus(doing, Theme.Muted);
             var t = new Thread(() =>
             {
                 p.WaitForExit();
@@ -1419,11 +2768,11 @@ namespace DnsPicker
                     try { log = File.ReadAllText(logPath); File.Delete(logPath); } catch (Exception) { }
                     if (code == 0) onSuccess(); // first, as it may remove the saved original
                     RefreshConnection();
-                    FillList();
+                    FillList(false);
                     if (tested) ShowRecommendation();
                     if (code != 0)
                     {
-                        SetStatus("Something went wrong. See the details.", WarnColor);
+                        SetStatus("Something went wrong. See the details.", Theme.Warn);
                         MessageBox.Show(this, "Windows didn't accept all the changes.\n\n" + log, "DNS Picker",
                                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
@@ -1437,10 +2786,10 @@ namespace DnsPicker
         {
             if (disposing)
             {
-                titleFont.Dispose();
-                sectionFont.Dispose();
-                smallFont.Dispose();
-                boldFont.Dispose();
+                timer.Dispose();
+                tip.Dispose();
+                regionMenu.Dispose();
+                if (fonts != null) fonts.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -1674,7 +3023,7 @@ namespace DnsPicker
             }
         }
 
-        static GraphicsPath Rounded(RectangleF r, float radius)
+        public static GraphicsPath Rounded(RectangleF r, float radius)
         {
             float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
             var p = new GraphicsPath();
@@ -1694,13 +3043,21 @@ namespace DnsPicker
         [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] static extern uint GetDpiForSystem();
-        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+        [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
         [DllImport("dnsapi.dll")] static extern bool DnsFlushResolverCache();
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern int GetUserDefaultGeoName(StringBuilder name, int size);
 
-        public static void UseSystemDpi()
+        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+
+        // Per monitor: the window redraws itself sharp at each screen's own scale.
+        // (Older Windows: one scale for all screens.)
+        public static void UseMonitorDpi()
         {
-            try { if (SetProcessDpiAwarenessContext(new IntPtr(-2))) return; } // system aware
+            try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } // per monitor v2
             catch (EntryPointNotFoundException) { }
             try { SetProcessDPIAware(); } catch (EntryPointNotFoundException) { }
         }
@@ -1712,12 +3069,44 @@ namespace DnsPicker
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) return g.DpiX;
         }
 
-        // The UAC shield on a button that needs administrator permission.
-        public static void ShowShield(Button b)
+        public static float DpiAt(Point p)
         {
-            b.FlatStyle = FlatStyle.System;
-            SendMessage(b.Handle, 0x160C /* BCM_SETSHIELD */, IntPtr.Zero, new IntPtr(1));
+            try
+            {
+                var pt = new POINT();
+                pt.X = p.X;
+                pt.Y = p.Y;
+                uint x, y;
+                if (GetDpiForMonitor(MonitorFromPoint(pt, 2 /* nearest */), 0, out x, out y) == 0 && x > 0) return x;
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return SystemDpi();
         }
+
+        public static float DpiOf(IntPtr hwnd)
+        {
+            try { uint d = GetDpiForWindow(hwnd); if (d > 0) return d; }
+            catch (EntryPointNotFoundException) { }
+            return SystemDpi();
+        }
+
+        // A title bar in the window's own navy (Windows 11; Windows 10 gets plain dark).
+        public static void DarkTitleBar(IntPtr hwnd, Color caption, Color text, Color border)
+        {
+            try
+            {
+                int on = 1, c = ColorRef(caption), t = ColorRef(text), b = ColorRef(border);
+                DwmSetWindowAttribute(hwnd, 20 /* immersive dark mode */, ref on, 4);
+                DwmSetWindowAttribute(hwnd, 35 /* caption colour */, ref c, 4);
+                DwmSetWindowAttribute(hwnd, 36 /* caption text colour */, ref t, 4);
+                DwmSetWindowAttribute(hwnd, 34 /* border colour */, ref b, 4);
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
 
         public static bool FlushDnsCache()
         {
