@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- DNS Picker: a blue tile with a white lightning bolt. -->
-  <defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#469bff"/><stop offset="1" stop-color="#1658d2"/></linearGradient></defs>
-  <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#b)"/>
-  <polygon points="19,4 8,18.5 15,18.5 12.5,28 24.5,13 17.5,13 20.5,4" fill="#fff"/>
-</svg>

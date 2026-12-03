@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("DNS Picker")]
 [assembly: AssemblyDescription("Finds the fastest DNS service for this PC and switches to it")]
 [assembly: AssemblyProduct("DNS Picker")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 namespace DnsPicker
 {
@@ -1452,25 +1452,132 @@ namespace DnsPicker
     {
         static readonly int[] IcoSizes = { 16, 20, 24, 32, 40, 48, 64 };
 
-        // Blue rounded square with a white lightning bolt, drawn at any size.
+        // DNS Picker's mark, "Stopwatch": every service is timed, and on the
+        // fastest only a short bright sweep has gone (60 degrees, ten seconds:
+        // about what the whole test takes). Drawn on a 64-unit grid, like
+        // docs/dns-picker.svg.
         static Bitmap Render(int size)
         {
+            float k = size / 64f;
+            bool tiny = size < 32;
+            const float cx = 32, cy = 35.5f, sweep = 60;
+            var blue = Color.FromArgb(21, 82, 201);
+            using (var art = new Bitmap(size, size, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(art))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.ScaleTransform(k, k);
+                    using (var tile = new LinearGradientBrush(new PointF(0, 3), new PointF(0, 61), Color.FromArgb(74, 157, 255), blue))
+                    {
+                        tile.WrapMode = WrapMode.TileFlipXY;
+                        g.FillRectangle(tile, 0, 0, 64, 64);
+                    }
+                    // a soft shadow under the watch
+                    using (var b = new SolidBrush(Color.FromArgb(89, 10, 42, 112))) g.FillEllipse(b, 15, 54.5f, 34, 6);
+                    // the stem, the side button and the crown
+                    using (var b = new SolidBrush(Color.FromArgb(185, 211, 247)))
+                    {
+                        g.FillRectangle(b, 29.6f, 12, 4.8f, 5);
+                        var turned = g.Save();
+                        g.TranslateTransform(cx, cy);
+                        g.RotateTransform(45);
+                        g.TranslateTransform(-cx, -cy);
+                        using (var button = Rounded(new RectangleF(29.7f, 11.6f, 4.6f, 5), 1.2f)) g.FillPath(b, button);
+                        g.Restore(turned);
+                    }
+                    using (var crown = Rounded(new RectangleF(25.5f, 7.5f, 13, 5.6f), 2.6f))
+                    using (var b = new LinearGradientBrush(new PointF(0, 7), new PointF(0, 15.5f), Color.White, Color.FromArgb(207, 226, 255)))
+                        g.FillPath(b, crown);
+                    // the case, lit from the top left
+                    using (var b = new LinearGradientBrush(new PointF(20, 15), new PointF(44, 56), Color.White, Color.White))
+                    {
+                        b.InterpolationColors = new ColorBlend
+                        {
+                            Colors = new[] { Color.White, Color.FromArgb(219, 233, 255), Color.FromArgb(156, 195, 245) },
+                            Positions = new[] { 0f, 0.5f, 1f }
+                        };
+                        b.WrapMode = WrapMode.TileFlipXY;
+                        g.FillEllipse(b, cx - 20, cy - 20, 40, 40);
+                    }
+                    // the face, deep blue
+                    using (var lit = new GraphicsPath())
+                    {
+                        lit.AddEllipse(29 - 23, 30 - 23, 46, 46);
+                        using (var b = new PathGradientBrush(lit))
+                        {
+                            b.CenterPoint = new PointF(29, 30);
+                            b.InterpolationColors = new ColorBlend
+                            {
+                                Colors = new[] { Color.FromArgb(7, 22, 52), Color.FromArgb(7, 22, 52), Color.FromArgb(23, 63, 128) },
+                                Positions = new[] { 0f, 0.13f, 1f }
+                            };
+                            g.FillEllipse(b, cx - 15.8f, cy - 15.8f, 31.6f, 31.6f);
+                        }
+                    }
+                    // four ticks
+                    using (var pen = new Pen(Color.FromArgb(143, 182, 234), tiny ? 2.4f : 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        for (int i = 0; i < 4; i++)
+                        {
+                            double a = (-90 + i * 90) * Math.PI / 180;
+                            float c = (float)Math.Cos(a), s = (float)Math.Sin(a);
+                            g.DrawLine(pen, cx + 11.6f * c, cy + 11.6f * s, cx + 14.2f * c, cy + 14.2f * s);
+                        }
+                    // the trail behind the hand, brighter towards it
+                    const int n = 16;
+                    const float rr = 14.9f;
+                    for (int i = 0; i < n; i++)
+                    {
+                        double t = (i + 1) / (double)n;
+                        using (var b = new SolidBrush(Color.FromArgb((int)(255 * (0.05 + 0.8 * Math.Pow(t, 1.8))), 124, 196, 255)))
+                            g.FillPie(b, cx - rr, cy - rr, rr * 2, rr * 2, -90 + sweep * i / n, sweep / n + 0.4f);
+                    }
+                    // the hand, with a glow at its tip, and the hub
+                    double h = (-90 + sweep) * Math.PI / 180;
+                    float hc = (float)Math.Cos(h), hs = (float)Math.Sin(h);
+                    float hx = cx + 14.4f * hc, hy = cy + 14.4f * hs;
+                    Glow(g, hx, hy, 7,
+                         new[] { Color.FromArgb(0, 111, 182, 255), Color.FromArgb(153, 191, 224, 255), Color.White },
+                         new[] { 0f, 0.65f, 1f });
+                    using (var pen = new Pen(Color.White, tiny ? 3.4f : 2.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        g.DrawLine(pen, cx - 3.8f * hc, cy - 3.8f * hs, hx, hy);
+                    g.FillEllipse(Brushes.White, cx - 3.1f, cy - 3.1f, 6.2f, 6.2f);
+                    using (var b = new SolidBrush(blue)) g.FillEllipse(b, cx - 1.3f, cy - 1.3f, 2.6f, 2.6f);
+                }
+                return OnTile(art, size, Color.FromArgb(19, 75, 184));
+            }
+        }
+
+        // A radial glow; the colours run from the edge (0) to the centre (1).
+        static void Glow(Graphics g, float x, float y, float r, Color[] colors, float[] positions)
+        {
+            using (var path = new GraphicsPath())
+            {
+                path.AddEllipse(x - r, y - r, r * 2, r * 2);
+                using (var brush = new PathGradientBrush(path))
+                {
+                    brush.CenterPoint = new PointF(x, y);
+                    brush.InterpolationColors = new ColorBlend { Colors = colors, Positions = positions };
+                    g.FillPath(brush, path);
+                }
+            }
+        }
+
+        // The art cut to the rounded tile, with smooth edges at every size, and the tile's rim.
+        static Bitmap OnTile(Bitmap art, int size, Color rim)
+        {
+            float k = size / 64f;
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
+            using (var tile = Rounded(new RectangleF(3 * k, 3 * k, 58 * k, 58 * k), 14 * k))
+            using (var tex = new TextureBrush(art) { WrapMode = WrapMode.TileFlipXY }) // mirrored: the edge pixels never pick up the far side
+            using (var pen = new Pen(rim, k))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.Clear(Color.Transparent);
-                g.ScaleTransform(size / 32f, size / 32f);
-                using (var body = Rounded(new RectangleF(1, 1, 30, 30), 7))
-                using (var bg = new LinearGradientBrush(new PointF(0, 0), new PointF(0, 32),
-                                                        Color.FromArgb(70, 155, 255), Color.FromArgb(22, 88, 210)))
-                    g.FillPath(bg, body);
-                var bolt = new[]
-                {
-                    new PointF(19f, 4f), new PointF(8f, 18.5f), new PointF(15f, 18.5f), new PointF(12.5f, 28f),
-                    new PointF(24.5f, 13f), new PointF(17.5f, 13f), new PointF(20.5f, 4f),
-                };
-                g.FillPolygon(Brushes.White, bolt);
+                g.FillPath(tex, tile);
+                g.DrawPath(pen, tile);
             }
             return bmp;
         }
@@ -1491,7 +1598,9 @@ namespace DnsPicker
             var sizes = new List<int>();
             foreach (int s in IcoSizes)
             {
-                using (var bmp = Render(s)) images.Add(ToDib(bmp));
+                // app.ico keeps every size as PNG, which holds the glow in a fraction of the
+                // bytes; the window's own icon stays plain bitmaps, which WinForms always reads
+                using (var bmp = Render(s)) images.Add(withLargePng ? Png(bmp) : ToDib(bmp));
                 sizes.Add(s);
             }
             if (withLargePng)
@@ -1527,6 +1636,15 @@ namespace DnsPicker
                 }
                 foreach (var img in images) w.Write(img);
                 w.Flush();
+                return ms.ToArray();
+            }
+        }
+
+        static byte[] Png(Bitmap bmp)
+        {
+            using (var ms = new MemoryStream())
+            {
+                bmp.Save(ms, ImageFormat.Png);
                 return ms.ToArray();
             }
         }
