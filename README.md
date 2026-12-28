@@ -10,6 +10,10 @@ DNS Picker times Cloudflare, Google, Quad9 and your region's DNS services from y
 
 <p align="center">Free and open source (MIT) · one ~140 KB <code>.exe</code>, no installer, nothing running in the background · <a href="https://zaimzamzuri.my/dns-picker/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
 
+<!-- why: made by readme-art/usp/readme.py -->
+<p align="center"><a href="https://zaimzamzuri.my/dns-picker/#how"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-1-dark.svg"><img src=".github/readme/why-1-light.svg" width="268" alt="Timed the way Windows asks. From your own PC, and over IPv6 where Windows uses it."></picture></a> <a href="https://zaimzamzuri.my/dns-picker/#really"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-2-dark.svg"><img src=".github/readme/why-2-light.svg" width="268" alt="It shows who really answers. You set 1.1.1.1, but your router still answers? One click fixes it."></picture></a> <a href="https://zaimzamzuri.my/dns-picker/#switch"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-3-dark.svg"><img src=".github/readme/why-3-light.svg" width="268" alt="One click there, one click back. Your old settings are saved before the first change."></picture></a></p>
+<!-- /why -->
+
 <p align="center"><img src="docs/screenshot.png" width="520" alt="DNS Picker's window after a test: a stopwatch showing the winner's time, 21 ms; the verdict that the current DNS, Quad9, is as fast as the fastest (Quad9 Unfiltered), so there's no need to change; and 21 DNS services in race lanes, fastest first, each with a bar, its popular and new times and its overall time. Buttons: Switch to Quad9 Unfiltered, and Restore my original DNS."><br>
 <sub>The real window after a test on the same PC (a later run than the board above).</sub></p>
 
