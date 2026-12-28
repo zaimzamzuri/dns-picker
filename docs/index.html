@@ -57,6 +57,7 @@
   ]
 }
 </script>
+<script>document.documentElement.classList.add('js')</script>
 <style>
 :root { --bg: #06101f; --bg-2: #0a1729; --panel: #0c1b30; --line: #16294a; --ink: #eef3fb; --ink-2: #c1cde0; --muted: #8fa1bd; --blue: #469bff; --blue-2: #1658d2; --blue-ink: #8cc0ff; --ok: #4ade80; --amber: #fbbf24;
   --sans: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif; --mono: "Cascadia Mono", ui-monospace, Consolas, monospace; }
@@ -106,6 +107,22 @@ h1 em { font-style: normal; color: var(--blue); }
 .verdict { border-top: 1px solid var(--line); padding: 12px 16px 14px; font-size: 14px; color: var(--ink-2); }
 .verdict b { color: #fff; }
 
+/* the same results as a race (race.js) */
+.race { display: none; position: relative; grid-column: 1 / -1; height: clamp(400px, 44vw, 520px); margin: -6px 0 0; overflow: hidden; border-radius: 22px; }
+.js .race { display: block; }
+.race canvas { position: absolute; inset: 0; width: 100%; height: 100%; -webkit-mask: radial-gradient(72% 74% at 50% 52%, #000 62%, transparent 100%); mask: radial-gradient(72% 74% at 50% 52%, #000 62%, transparent 100%); }
+.race .tg { position: absolute; left: 0; top: 0; font: 600 13.5px/1.2 var(--sans); color: var(--ink-2); white-space: nowrap; text-align: center; pointer-events: none; text-shadow: 0 0 6px var(--bg), 0 0 3px var(--bg); transition: color .2s; }
+.race .tg i { display: block; font: 700 15px var(--mono); font-style: normal; color: #fff; opacity: 0; transition: opacity .2s; }
+.race .tg.home { color: #fff; } .race .tg.home i { opacity: 1; } .race .tg.best.home i { color: var(--ok); } .race .tg.rt.home i { color: #ffd36b; }
+.race .tg.lost i { opacity: 1; font-size: 0; } .race .tg.lost i::after { content: "no answer"; font-size: 13.5px; color: #ff9d9d; }
+.race .rg { font: 500 12px var(--mono); color: var(--blue-ink); }
+.race .cap { position: absolute; z-index: 150; left: 4px; top: 4px; margin: 0; max-width: 24ch; font-size: 16px; line-height: 1.4; color: var(--ink-2); } .race .cap b { display: block; font-size: 21px; line-height: 1.2; color: var(--ink); margin-bottom: 4px; }
+.drag3 { position: absolute; z-index: 200; left: 0; bottom: 12px; margin: 0; padding: 7px 13px 7px 10px; border-radius: 12px 12px 12px 3px; background: var(--ink); color: var(--bg); font-weight: 700; font-size: 14px; line-height: 1.2; pointer-events: none; transition: opacity .3s; animation: nudge3 2.4s ease-in-out infinite; }
+.drag3::before { content: "\2194"; margin-right: 7px; }
+.drag3.gone { opacity: 0; animation: none; }
+@keyframes nudge3 { 50% { transform: translateX(7px); } }
+.row { transition: background .25s; } .row.hit { background: #14376a; }
+@media (max-width: 700px) { .race { height: 420px; margin: 0; } .race .tg { font-size: 12px; } .race .tg.few { display: none; } .race .cap { max-width: none; } }
 section { padding: 84px 0 10px; }
 h2 { font-size: clamp(30px, 4vw, 46px); letter-spacing: -.025em; line-height: 1.05; margin: 0 0 16px; font-weight: 700; max-width: 22ch; }
 h2 em { font-style: normal; color: var(--blue); }
@@ -186,6 +203,13 @@ code { font: 14px var(--mono); background: #0f1f38; padding: 2px 6px; border-rad
     </div>
     <figcaption class="verdict"><b>Fastest for this PC: Control D.</b> The router's own DNS didn't answer 20% of lookups. Results from one PC in Asia; yours will differ, which is the point.</figcaption>
   </figure>
+  <div class="race" id="race">
+    <canvas role="img" aria-label="The results above as a race: 11 services get the same question at the same moment, and the answers come back in the order of their times, from 25 ms to 317 ms."></canvas>
+    <span class="tg best">Control D<i>25 ms</i></span><span class="tg best">Cloudflare<i>25 ms</i></span><span class="tg few">Gcore<i>29 ms</i></span><span class="tg few">Cloudflare Security<i>30 ms</i></span><span class="tg few">Quad9<i>33 ms</i></span><span class="tg">Google<i>40 ms</i></span><span class="tg few">OpenDNS<i>109 ms</i></span><span class="tg few">CleanBrowsing<i>122 ms</i></span><span class="tg few">AdGuard Unfiltered<i>197 ms</i></span><span class="tg rt">Your router<i>217 ms</i></span><span class="tg">Quad101<i>317 ms</i></span>
+    <span class="tg me">Your PC</span><span class="tg rg" data-ms="100">100 ms</span><span class="tg rg" data-ms="200">200 ms</span><span class="tg rg" data-ms="300">300 ms</span>
+    <p class="cap"><b>Asked together.</b>The closest answers come home first.</p>
+    <p class="drag3" aria-hidden="true">Turn the race</p>
+  </div>
 </header>
 
 <section id="how">
@@ -283,5 +307,13 @@ code { font: 14px var(--mono); background: #0f1f38; padding: 2px 6px; border-rad
     DNS Picker is free and open source under the <a href="https://github.com/zaimzamzuri/dns-picker/blob/main/LICENSE">MIT licence</a> · <a href="https://github.com/zaimzamzuri/dns-picker">GitHub</a> · <a href="https://zaimzamzuri.my/">All projects</a>
   </div>
 </footer>
+<script type="module">
+const race = document.querySelector('#race'), rows = [...document.querySelectorAll('.board .row')], tags = [...race.querySelectorAll('.tg:not(.me, .rg)')];
+tags.me = race.querySelector('.me'); tags.rings = [...race.querySelectorAll('.rg')].map((e) => [+e.dataset.ms, e]);
+import('./race.js?f9934178').then((m) => {
+  m.race(race.querySelector('canvas'), { tags, services: rows.map((r) => ({ ms: parseInt(r.querySelector('.t').textContent), now: r.classList.contains('now'), lost: r.classList.contains('now') ? 5 : 0 })), answered: (i) => rows[i].classList.add('hit'), round: () => rows.forEach((r) => r.classList.remove('hit')) });
+  race.querySelector('canvas').addEventListener('grab', () => race.querySelector('.drag3').classList.add('gone'));
+}).catch(() => document.documentElement.classList.remove('js'));
+</script>
 </body>
 </html>
